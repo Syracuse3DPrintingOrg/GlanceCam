@@ -12,6 +12,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import FastAPI, Request, WebSocket
@@ -21,6 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.websockets import WebSocketDisconnect
 
 from .config import APP_VERSION, settings
+from .statefile import tighten_data_files
 from .routers import (cameras, credentials, discovery, events, layouts,
                       settings as settings_router, system, ui)
 
@@ -30,6 +32,7 @@ _log = logging.getLogger("glancecam.main")
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     settings.reload()
+    tighten_data_files(settings.data_dir)
     # Fire-and-forget: push the saved cameras into go2rtc's stream table so a
     # fresh go2rtc container comes up already populated. Never block startup on
     # go2rtc being reachable yet.
@@ -126,6 +129,26 @@ def _go2rtc_ws_base() -> str:
     return base
 
 
+def _proxied_stream_name(values: list[str]) -> str | None:
+    """The one go2rtc stream a proxied request may name, or None to refuse it.
+
+    The proxy never forwards a browser's query as it came: it accepts exactly
+    one ``src`` naming the main or sub stream of a saved camera and sends go2rtc
+    that name alone. Keep this a lookup against the camera store, never a
+    pattern match on the name.
+    """
+    if len(values) != 1:
+        return None
+    name = values[0]
+    camera_id, sep, suffix = name.rpartition("_")
+    if not sep or suffix not in ("main", "sub") or not camera_id:
+        return None
+    from .services import cameras as store
+    if store.get(camera_id) is None:
+        return None
+    return name
+
+
 @app.websocket("/go2rtc/api/ws")
 async def go2rtc_ws(client_ws: WebSocket):
     """Bridge a browser WebSocket to go2rtc's /api/ws, relaying both ways.
@@ -134,13 +157,14 @@ async def go2rtc_ws(client_ws: WebSocket):
     relay text and binary frames verbatim in both directions until either side
     closes.
     """
+    stream = _proxied_stream_name(client_ws.query_params.getlist("src"))
+    if stream is None:
+        await client_ws.close(code=1008)
+        return
     await client_ws.accept()
     import websockets
 
-    query = client_ws.url.query
-    upstream_url = f"{_go2rtc_ws_base()}/api/ws"
-    if query:
-        upstream_url += "?" + query
+    upstream_url = f"{_go2rtc_ws_base()}/api/ws?{urlencode({'src': stream})}"
 
     try:
         async with websockets.connect(upstream_url, max_size=None) as upstream:
@@ -223,13 +247,16 @@ async def go2rtc_http(path: str, request: Request):
     """Proxy the go2rtc JPEG/MJPEG frame endpoints only (see the allowlist)."""
     if path not in _GO2RTC_HTTP_ALLOWED:
         return JSONResponse({"detail": "Not found."}, status_code=404)
-    target = f"{settings.go2rtc_url.rstrip('/')}/{path}"
-    if request.url.query:
-        target += "?" + request.url.query
+    stream = _proxied_stream_name(request.query_params.getlist("src"))
+    if stream is None:
+        return JSONResponse({"detail": "Not found."}, status_code=404)
+    target = f"{settings.go2rtc_url.rstrip('/')}/{path}?{urlencode({'src': stream})}"
     body = await request.body()
-    # Drop hop-by-hop headers; forward the rest so range requests etc. work.
+    # Drop hop-by-hop headers and the browser's own credentials for this app
+    # (go2rtc has no use for the session cookie); forward the rest.
     headers = {k: v for k, v in request.headers.items()
-               if k.lower() not in ("host", "connection", "content-length")}
+               if k.lower() not in ("host", "connection", "content-length",
+                                    "cookie", "authorization")}
 
     client = httpx.AsyncClient(timeout=None)
     try:

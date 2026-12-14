@@ -7,7 +7,9 @@ const body = document.body;
 const grid = document.getElementById('gc-grid');
 const toastEl = document.getElementById('gc-toast');
 
-const GO2RTC_PATH = body.dataset.go2rtcPath || '/go2rtc';
+// A path on this origin only; anything else falls back to the default.
+const GO2RTC_PATH = /^(\/[A-Za-z0-9._~-]+)+$/.test(body.dataset.go2rtcPath || '')
+  ? body.dataset.go2rtcPath : '/go2rtc';
 const SNAPSHOT_REFRESH = Math.max(2, parseInt(body.dataset.snapshotRefresh, 10) || 10) * 1000;
 const FULLSCREEN_MAIN_DEFAULT = body.dataset.fullscreenMain === 'true';
 const IS_KIOSK = body.classList.contains('kiosk');

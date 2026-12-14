@@ -25,6 +25,46 @@ from pathlib import Path
 from typing import Any
 
 
+def write_private(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` as an owner-only (0600) file.
+
+    The state files hold camera logins, so the file is created with its final
+    mode instead of being narrowed after the fact. A leftover file from an
+    interrupted write is replaced, and its mode corrected.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except (AttributeError, OSError):
+            pass  # no fchmod on Windows; the data folder's ACL governs there
+        with os.fdopen(fd, "w") as fh:
+            fd = -1
+            fh.write(text)
+    finally:
+        if fd != -1:
+            os.close(fd)
+
+
+def tighten_data_files(data_dir: str | os.PathLike) -> None:
+    """Narrow every JSON file already in ``data_dir`` to owner-only (0600).
+
+    Run once at startup so files written before they were created private stop
+    being readable by other accounts on the machine. Best effort: a file that
+    cannot be changed is left as it is.
+    """
+    try:
+        paths = list(Path(data_dir).glob("*.json*"))
+    except OSError:
+        return
+    for path in paths:
+        try:
+            if path.is_file() and not path.is_symlink():
+                path.chmod(0o600)
+        except OSError:
+            pass
+
+
 class StateFile:
     """An atomic, mtime-cached JSON document at ``path``."""
 
@@ -76,7 +116,7 @@ class StateFile:
             try:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self._path.with_name(self._path.name + ".tmp")
-                tmp.write_text(json.dumps(obj, indent=2))
+                write_private(tmp, json.dumps(obj, indent=2))
                 os.replace(tmp, self._path)
                 self._cache = obj
                 self._mtime = self._path.stat().st_mtime_ns

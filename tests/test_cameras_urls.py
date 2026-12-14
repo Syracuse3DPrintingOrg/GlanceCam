@@ -37,3 +37,10 @@ def test_list_urls_exposes_no_credentials(data_dir):
     ha = next(r for r in rows if r["ha_entity"] == "camera.driveway")
     assert ha["host"] == ""
     assert ha["main_url"] is None
+
+
+def test_list_urls_drops_a_login_typed_into_the_address(data_dir):
+    store.add({"name": "Inline", "main_url": "rtsp://admin:pw123@10.0.0.9:554/s1?token=abc"})
+    row = _run(cameras_router.list_urls())[0]
+    assert row["host"] == "10.0.0.9"
+    assert row["main_url"] == "rtsp://10.0.0.9:554/s1?token=__set__"

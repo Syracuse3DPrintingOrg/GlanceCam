@@ -7,11 +7,13 @@ posts just its own fields without clobbering the rest.
 """
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from ..config import settings
-from ..passwords import verify_secret
+from ..passwords import looks_hashed, verify_secret
 from ..templating import templates, base_context
 
 router = APIRouter(tags=["settings"])
@@ -29,6 +31,34 @@ _USER_SETTABLE = {
     "go2rtc_url",
     "go2rtc_public_path",
 }
+
+
+_ROTATIONS = (0, 90, 180, 270)
+_THEMES = ("dark", "light")
+# The path the grid opens its streams under: one or more plain segments on this
+# origin ("/go2rtc"), never another host.
+_PUBLIC_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~-]+)+$")
+
+
+def _text_problem(data: dict) -> str:
+    """A user-forward problem with one of the text settings, or "" when fine.
+
+    Pure, so the rules are unit tested without a request.
+    """
+    name = data.get("app_name")
+    if name is not None and (not isinstance(name, str) or len(name) > 80):
+        return "That name cannot be used. Keep it under 80 characters."
+    if "theme" in data and data["theme"] not in _THEMES:
+        return "Choose the dark or the light theme."
+    url = data.get("go2rtc_url")
+    if url is not None and not (isinstance(url, str) and len(url) <= 2048
+                                and url.lower().startswith(("http://", "https://"))):
+        return "The stream engine address must start with http:// or https://."
+    path = data.get("go2rtc_public_path")
+    if path is not None and not (isinstance(path, str) and len(path) <= 200
+                                 and _PUBLIC_PATH_RE.match(path)):
+        return "The stream path must look like /go2rtc."
+    return ""
 
 
 @router.get("/settings")
@@ -59,6 +89,14 @@ async def save_settings(request: Request):
     # it": clearing is a distinct explicit action, not an accidental blank save.
     if "settings_password" in data and data["settings_password"] == "":
         data.pop("settings_password")
+    if "settings_password" in data:
+        pw = data["settings_password"]
+        # The stored form of a password starts with this prefix, so a new
+        # password that does would be kept as typed and never match again.
+        if not isinstance(pw, str) or looks_hashed(pw) or len(pw) > 1024:
+            return JSONResponse(
+                {"detail": "That password cannot be used. Choose a different one."},
+                status_code=400)
     # Clearing the password is that explicit action: the payload must say so.
     if str(payload.get("settings_password_clear", "")).lower() in ("1", "true", "on", "yes"):
         data["settings_password"] = ""
@@ -70,8 +108,15 @@ async def save_settings(request: Request):
         if int_key in data:
             try:
                 data[int_key] = int(data[int_key])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 data.pop(int_key)
+    if "snapshot_refresh_seconds" in data:
+        data["snapshot_refresh_seconds"] = max(2, min(data["snapshot_refresh_seconds"], 86400))
+    if data.get("kiosk_rotation", 0) not in _ROTATIONS:
+        data.pop("kiosk_rotation")
+    problem = _text_problem(data)
+    if problem:
+        return JSONResponse({"detail": problem}, status_code=400)
 
     settings.save(data)
     return {"ok": True}

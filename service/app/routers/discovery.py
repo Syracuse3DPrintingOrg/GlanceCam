@@ -24,13 +24,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..config import settings
-from ..services import credentials, go2rtc, netguard
+from ..services import credentials, go2rtc, netguard, snapshots
 from ..services.discovery import (homeassistant, jobs, lanscan, onvif, reolink,
                                   streampaths)
 
 router = APIRouter(prefix="/api/discovery", tags=["discovery"])
 
-_NO_CACHE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
+_NO_CACHE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache",
+             **snapshots.NOSNIFF}
 _PREVIEW_TIMEOUT = 5.0
 
 # Auto-find: keep a probe short so trying ten candidates stays bounded (~10 * 4s
@@ -174,6 +175,25 @@ async def reolink_discover(request: Request):
     return result
 
 
+def ha_connection(req_base: str, req_token: str,
+                  saved_base: str, saved_token: str) -> tuple[str, str]:
+    """The ``(base_url, token)`` a Home Assistant listing should use.
+
+    The saved token belongs to the saved address: it is used only when the
+    request names no address or the saved one. A request for any other address
+    must bring its own token. Pure, so the rule is unit tested on its own.
+    """
+    req_base = (req_base or "").strip()
+    req_token = (req_token or "").strip()
+    saved_base = (saved_base or "").strip()
+    base = req_base or saved_base
+    if req_token:
+        return base, req_token
+    if base.rstrip("/").lower() == saved_base.rstrip("/").lower():
+        return base, (saved_token or "").strip()
+    return base, ""
+
+
 @router.post("/homeassistant")
 async def homeassistant_discover(request: Request):
     """List Home Assistant camera entities as proposals.
@@ -184,8 +204,9 @@ async def homeassistant_discover(request: Request):
     re-entered. The token is never echoed back in the response.
     """
     data = await _payload(request)
-    base = (data.get("base_url") or settings.ha_base_url or "").strip()
-    token = (data.get("token") or settings.ha_token or "").strip()
+    base, token = ha_connection(str(data.get("base_url") or ""),
+                                str(data.get("token") or ""),
+                                settings.ha_base_url, settings.ha_token)
     result = await anyio.to_thread.run_sync(
         lambda: homeassistant.list_cameras(base, token))
     if result.get("ok") and data.get("save") and data.get("base_url") \
@@ -214,15 +235,12 @@ async def _preview_image(url: str, username: str, password: str) -> Response:
                                      follow_redirects=False) as client:
             for auth in attempts:
                 try:
-                    resp = await client.get(url, auth=auth)
+                    status, body = await snapshots.fetch(client, url, auth=auth)
                 except (httpx.HTTPError, OSError):
                     continue
-                if resp.status_code == 200 and \
-                        lanscan.looks_like_image_bytes(resp.content):
-                    media = resp.headers.get("content-type", "image/jpeg")
-                    if not media.lower().startswith("image/"):
-                        media = "image/jpeg"
-                    return Response(content=resp.content, media_type=media,
+                media = snapshots.image_type(body) if status == 200 else None
+                if media:
+                    return Response(content=body, media_type=media,
                                     headers=_NO_CACHE)
     except (httpx.HTTPError, OSError):
         pass

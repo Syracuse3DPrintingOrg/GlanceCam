@@ -7,6 +7,52 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
 
 ## [Unreleased]
 
+### Security
+
+- **Streams play only from your saved cameras.** The stream address the grid
+  uses now accepts the main or sub stream of a camera you have added and
+  nothing else.
+- **Your Home Assistant token stays with your Home Assistant.** The saved token
+  is used only for the saved address. Listing cameras from a different address
+  needs that address's own token typed in.
+- **Logins typed into a camera address stay on the server.** If you entered a
+  camera as `rtsp://user:password@...`, or with a `password=` value in a
+  snapshot address, the password no longer appears in the camera list, the
+  diagnostics page or the edit form. The edit form shows `__set__` in its
+  place, and saving the form keeps the stored password.
+- **Camera logins are private on disk.** The camera list, saved logins and the
+  streaming engine's settings are now readable only by the GlanceCam service,
+  and existing files are corrected when GlanceCam starts. On a Raspberry Pi,
+  run the installer again to apply this to the streaming engine too.
+- **The streaming engine's RTSP port is no longer open to the network** on
+  Raspberry Pi and Windows installs. Only GlanceCam itself uses it. Run the
+  installer again to apply this.
+- **Snapshots are always pictures.** A snapshot address that answers with
+  anything other than an image, or with an endless stream, is skipped and the
+  tile falls back to a frame from the live stream.
+- **Settings and cameras are checked when saved.** A camera or setting with a
+  value of the wrong kind is refused with a message, so one bad save can no
+  longer break the grid or the camera list.
+
+### Fixed
+
+- **Snapshot-only cameras can be edited.** A camera with a snapshot address and
+  no stream address now saves from the edit form and from "Add a camera".
+- **Reolink cameras added with one tap keep their login.** "Add to grid" on a
+  Reolink result now saves the username and password you entered in the
+  Reolink form.
+- **Trying a Reolink search on another brand of camera** now says the address
+  did not answer like a Reolink camera, where it used to show a server error.
+- **A password that could never be entered again is refused.** A settings
+  password in a form GlanceCam could not check later is now turned down when
+  you set it.
+- **A camera pop-up from Home Assistant lasts at most a day**, and a duration
+  that is not a number falls back to the usual 20 seconds.
+- **The Stream Deck keeps running when a camera sends a damaged or oversized
+  picture.** That key shows as offline and the rest keep updating.
+- **The Raspberry Pi installer finishes on a Pi with no regular user account**,
+  where it used to stop without a message when setting up the kiosk.
+
 ### Changed
 
 - **Newer streaming engine and player.** go2rtc moves to v1.10.0 on Raspberry

@@ -119,7 +119,7 @@ function badges(cam) {
   else if (!cam.main_url && cam.snapshot_url) out.push(['info', 'snapshot only']);
   if (cam.source && cam.source !== 'manual') out.push(['dark', cam.source]);
   return out.map(([c, t]) =>
-    `<span class="badge bg-${c} gc-badge-dot">${t}</span>`).join(' ');
+    `<span class="badge bg-${c} gc-badge-dot">${escapeHtml(t)}</span>`).join(' ');
 }
 
 let cameraCache = [];

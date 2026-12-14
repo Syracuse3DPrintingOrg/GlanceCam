@@ -82,7 +82,7 @@ async def list_urls():
         out.append({
             "id": cam.get("id"),
             "host": _url_host(main_url),
-            "main_url": main_url or None,
+            "main_url": store.mask_url(main_url, drop_userinfo=True) or None,
             "ha_entity": cam.get("ha_entity"),
         })
     return out

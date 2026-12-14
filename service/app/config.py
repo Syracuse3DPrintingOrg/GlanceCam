@@ -158,6 +158,7 @@ class Settings(BaseSettings):
         # Hash the settings password at rest. A value that is already hashed (a
         # re-save) is left alone to avoid double-hashing.
         from .passwords import hash_secret, looks_hashed
+        from .statefile import write_private
         if data.get("settings_password") and not looks_hashed(data["settings_password"]):
             data["settings_password"] = hash_secret(data["settings_password"])
 
@@ -167,16 +168,15 @@ class Settings(BaseSettings):
         # One-step rollback copy of the last good settings. Best effort.
         if good_raw is not None:
             try:
-                bak = sf.with_name("settings.json.bak")
-                bak.write_text(good_raw)
-                bak.chmod(0o600)
+                write_private(sf.with_name("settings.json.bak"), good_raw)
             except OSError:
                 pass
 
         # Atomic write: temp file in the same dir, then rename over the target.
+        # Owner-only from the first byte: settings.json holds the session key,
+        # the hashed password and the Home Assistant token.
         tmp = sf.with_name("settings.json.tmp")
-        tmp.write_text(json.dumps(existing, indent=2))
-        tmp.chmod(0o600)  # settings.json may hold the hashed password: owner-only
+        write_private(tmp, json.dumps(existing, indent=2))
         os.replace(tmp, sf)
         self.apply(existing)
 

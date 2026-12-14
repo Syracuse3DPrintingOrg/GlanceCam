@@ -49,3 +49,46 @@ def test_list_cameras_blocks_loopback():
     assert out["ok"] is False
     # The SSRF guard message, not a connection error.
     assert "internal address" in out["error"] or "device" in out["error"]
+
+
+def test_saved_token_is_used_only_for_the_saved_address():
+    from app.routers.discovery import ha_connection
+    saved = ("http://ha.local:8123", "saved-token")
+    # Nothing typed: the saved connection.
+    assert ha_connection("", "", *saved) == saved
+    # The saved address typed again (any case, trailing slash): still saved.
+    assert ha_connection("HTTP://HA.local:8123/", "", *saved) == \
+        ("HTTP://HA.local:8123/", "saved-token")
+    # A different address with no token of its own gets no token at all.
+    assert ha_connection("http://192.168.1.9:8123", "", *saved) == \
+        ("http://192.168.1.9:8123", "")
+    assert ha_connection("https://ha.local:8123", "", *saved) == \
+        ("https://ha.local:8123", "")
+    # A typed token always wins, for any address.
+    assert ha_connection("http://192.168.1.9:8123", "typed", *saved) == \
+        ("http://192.168.1.9:8123", "typed")
+    assert ha_connection("", "typed", *saved) == ("http://ha.local:8123", "typed")
+
+
+def test_listing_another_address_never_sends_the_saved_token(data_dir, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from app.config import settings
+    from app.main import app
+    from app.routers import discovery as router
+
+    monkeypatch.setattr(settings, "settings_password", "")
+    monkeypatch.setattr(settings, "ha_base_url", "http://ha.local:8123")
+    monkeypatch.setattr(settings, "ha_token", "saved-token")
+    calls = []
+
+    def fake_list(base, token, timeout=8.0):
+        calls.append((base, token))
+        return {"ok": False, "error": "x"}
+
+    monkeypatch.setattr(router.homeassistant, "list_cameras", fake_list)
+    client = TestClient(app)
+    client.post("/api/discovery/homeassistant", json={"base_url": "http://192.168.1.9:8123"})
+    client.post("/api/discovery/homeassistant", json={})
+    assert calls == [("http://192.168.1.9:8123", ""),
+                     ("http://ha.local:8123", "saved-token")]

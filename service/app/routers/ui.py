@@ -9,6 +9,7 @@ a fallback while a live stream warms up.
 from __future__ import annotations
 
 import logging
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Request
@@ -18,13 +19,15 @@ from ..config import settings
 from ..services import cameras as store
 from ..services import go2rtc
 from ..services import netguard
+from ..services import snapshots
 from ..templating import templates, base_context
 
 _log = logging.getLogger("glancecam.ui")
 
 router = APIRouter(tags=["ui"])
 
-_NO_CACHE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
+_NO_CACHE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache",
+             **snapshots.NOSNIFF}
 
 
 def _render_grid(request: Request):
@@ -69,10 +72,11 @@ async def snapshot(camera_id: str):
             try:
                 async with httpx.AsyncClient(timeout=8.0, verify=verify,
                                              follow_redirects=False) as client:
-                    resp = await client.get(snap_url, auth=_basic_auth(camera))
-                    if resp.status_code == 200 and resp.content:
-                        media = resp.headers.get("content-type", "image/jpeg")
-                        return Response(content=resp.content, media_type=media,
+                    status, body = await snapshots.fetch(
+                        client, snap_url, auth=_basic_auth(camera))
+                    media = snapshots.image_type(body) if status == 200 else None
+                    if media:
+                        return Response(content=body, media_type=media,
                                         headers=_NO_CACHE)
             except (httpx.HTTPError, OSError) as exc:
                 _log.debug("snapshot fetch failed for %s: %s", camera_id, exc)
@@ -81,10 +85,11 @@ async def snapshot(camera_id: str):
     for suffix in ("sub", "main"):
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.get(f"{go2rtc._base()}/api/frame.jpeg",
-                                        params={"src": f"{camera_id}_{suffix}"})
-                if resp.status_code == 200 and resp.content:
-                    return Response(content=resp.content, media_type="image/jpeg",
+                status, body = await snapshots.fetch(
+                    client, f"{go2rtc._base()}/api/frame.jpeg?"
+                            + urlencode({"src": f"{camera_id}_{suffix}"}))
+                if status == 200 and body:
+                    return Response(content=body, media_type="image/jpeg",
                                     headers=_NO_CACHE)
         except (httpx.HTTPError, OSError) as exc:
             _log.debug("go2rtc frame failed for %s_%s: %s", camera_id, suffix, exc)
@@ -94,16 +99,10 @@ async def snapshot(camera_id: str):
 
 
 def _strip_credentials(url: str) -> str:
-    """A URL with any ``user:pass@`` authority removed, for safe display."""
+    """A URL with any login it carries removed or masked, for safe display."""
     if not url:
         return ""
-    from urllib.parse import urlsplit, urlunsplit
-    try:
-        p = urlsplit(url)
-    except ValueError:
-        return ""
-    netloc = p.netloc.split("@", 1)[-1] if "@" in p.netloc else p.netloc
-    return urlunsplit((p.scheme, netloc, p.path, p.query, p.fragment))
+    return store.mask_url(url, drop_userinfo=True)
 
 
 @router.get("/cam/{camera_id}/diag")
@@ -121,9 +120,10 @@ async def diag(camera_id: str):
             async with httpx.AsyncClient(
                     timeout=8.0, verify=not camera.get("allow_self_signed", False),
                     follow_redirects=False) as client:
-                resp = await client.get(snap_url, auth=_basic_auth(camera))
-                snapshot_status = resp.status_code
-                snapshot_ok = resp.status_code == 200 and bool(resp.content)
+                snapshot_status, body = await snapshots.fetch(
+                    client, snap_url, auth=_basic_auth(camera))
+                snapshot_ok = (snapshot_status == 200
+                               and snapshots.image_type(body) is not None)
         except (httpx.HTTPError, OSError):
             snapshot_ok = False
 

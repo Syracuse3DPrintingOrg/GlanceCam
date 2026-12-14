@@ -87,6 +87,15 @@ commit messages, and UI copy.
 - The `/go2rtc/*` reverse proxy route is the only origin the LAN browser
   talks to for streams, so a single port faces the LAN and the optional
   settings password can gate it later.
+- The `/go2rtc/*` proxy (HTTP and WebSocket) forwards one thing from the
+  browser's query: a `src` that names the main or sub stream of a saved camera
+  (`_proxied_stream_name` in `main.py`). Never pass a query through as it came.
+- Every file under `data/` is created owner-only (`statefile.write_private`),
+  and a login typed into a camera address is masked in every browser-facing
+  view (`cameras.mask_url`) the same way the username and password fields are.
+- Server-side still fetches go through `services/snapshots.py`, which caps the
+  size and the time and labels the result by its bytes, not by the camera's
+  Content-Type.
 - SSRF guard: an arbitrary test URL fails CLOSED (an unresolvable or internal
   host is refused); a saved camera fails OPEN (a momentary DNS hiccup does not
   turn a real camera into a blocked one). Always `verify=True` unless the user

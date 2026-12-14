@@ -8,6 +8,7 @@ shared atomic StateFile so multiple workers agree and it survives a restart.
 """
 from __future__ import annotations
 
+import re
 import secrets
 import threading
 from pathlib import Path
@@ -30,6 +31,16 @@ _ALLOWED_FIELDS = {
     "main_codec", "sub_codec",
     "fullscreen_uses_main", "allow_self_signed",
 }
+
+# The address fields. A login typed into one of these (``user:pass@host`` or a
+# ``password=`` style query value) is a stored secret like the password field:
+# it is masked in every browser-facing view and restored on an edit.
+_URL_FIELDS = ("main_url", "sub_url", "snapshot_url")
+_SECRET_QUERY_KEYS = frozenset({
+    "password", "passwd", "pwd", "pass", "token", "secret", "key", "apikey",
+    "api_key", "auth",
+})
+_URL_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*://)([^/?#]*)(.*)$", re.S)
 
 # Sources that do not carry a direct RTSP main_url (their feed is resolved from
 # a token or entity instead).
@@ -99,24 +110,182 @@ def _normalize_new(data: dict) -> dict:
     return cam
 
 
+# Text fields and the longest value each may hold.
+_TEXT_LIMITS = {
+    "name": 120, "source": 32, "ha_entity": 255,
+    "main_url": 2048, "sub_url": 2048, "snapshot_url": 2048,
+    "username": 256, "password": 256,
+    "main_codec": 16, "sub_codec": 16,
+}
+# Where a camera came from. The settings page prints this as a badge, so it is
+# held to the known values; anything else is stored as a hand-added camera.
+_SOURCES = ("manual", "reolink", "onvif", "homeassistant")
+_BOOL_FIELDS = ("enabled", "fullscreen_uses_main", "allow_self_signed")
+_TRUE_WORDS = ("1", "true", "on", "yes")
+_FALSE_WORDS = ("0", "false", "off", "no", "")
+
+
+def _check_fields(cam: dict) -> None:
+    """Hold every field to its type and size, coercing what a form sends.
+
+    A stored camera is read by the grid, the budget and the sort on every
+    request, so a value of the wrong type must be refused here, at the door,
+    instead of breaking those readers later.
+    """
+    if cam.get("source") not in _SOURCES:
+        cam["source"] = "manual"
+    for field, limit in _TEXT_LIMITS.items():
+        value = cam.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, str) or len(value) > limit:
+            raise CameraError(f"The camera's {field.replace('_', ' ')} is not usable.")
+    for field in _BOOL_FIELDS:
+        # None is a real value here: "not set", which readers treat as the
+        # default (shown on the grid, the display's full screen choice).
+        if cam.get(field) is None or isinstance(cam[field], bool):
+            continue
+        word = str(cam[field]).strip().lower() if isinstance(cam[field], (str, int)) else None
+        if word in _TRUE_WORDS:
+            cam[field] = True
+        elif word in _FALSE_WORDS:
+            cam[field] = False
+        else:
+            raise CameraError(f"The camera's {field.replace('_', ' ')} must be on or off.")
+    if "order" in cam:
+        try:
+            if isinstance(cam["order"], (bool, float)):
+                raise ValueError
+            cam["order"] = int(cam["order"])
+        except (TypeError, ValueError):
+            raise CameraError("The camera's order must be a whole number.") from None
+    for field in ("main_resolution", "sub_resolution"):
+        value = cam.get(field)
+        if value is None:
+            continue
+        if not (isinstance(value, list) and len(value) == 2
+                and all(isinstance(n, int) and not isinstance(n, bool)
+                        and 0 < n <= 100_000 for n in value)):
+            raise CameraError(f"The camera's {field.replace('_', ' ')} is not usable.")
+
+
 def _validate(cam: dict) -> None:
+    _check_fields(cam)
     if not str(cam.get("name", "")).strip():
         raise CameraError("A camera needs a name.")
     source = str(cam.get("source", "manual"))
-    if source not in _URL_OPTIONAL_SOURCES and not str(cam.get("main_url", "")).strip():
-        raise CameraError("A camera needs a main stream address.")
+    # A camera that only offers stills is a snapshot-only tile, so a snapshot
+    # address stands in for the stream address.
+    if (source not in _URL_OPTIONAL_SOURCES
+            and not (cam.get("main_url") or "").strip()
+            and not (cam.get("snapshot_url") or "").strip()):
+        raise CameraError("A camera needs a main stream address or a snapshot address.")
+
+
+def _split_url(url: str):
+    """``(scheme, userinfo, hostport, path, query, fragment)`` or None.
+
+    A plain string split that changes no byte of the address, so a masked URL
+    differs from the stored one only where a secret was replaced.
+    """
+    m = _URL_RE.match(url or "")
+    if not m:
+        return None
+    scheme, authority, rest = m.groups()
+    userinfo, at, hostport = authority.rpartition("@")
+    if not at:
+        userinfo = ""
+    rest, _hash, fragment = rest.partition("#")
+    path, _q, query = rest.partition("?")
+    return scheme, userinfo, hostport, path, query, (_hash + fragment)
+
+
+def _join_url(scheme, userinfo, hostport, path, query, fragment) -> str:
+    auth = f"{userinfo}@{hostport}" if userinfo else hostport
+    return f"{scheme}{auth}{path}{'?' + query if query else ''}{fragment}"
+
+
+def _map_query_secrets(query: str, fn) -> str:
+    """Rewrite each secret query value through ``fn(key_lower, value)``."""
+    if not query:
+        return query
+    parts = []
+    for part in query.split("&"):
+        key, eq, value = part.partition("=")
+        if eq and value and key.lower() in _SECRET_QUERY_KEYS:
+            value = fn(key.lower(), value)
+        parts.append(f"{key}{eq}{value}")
+    return "&".join(parts)
+
+
+def mask_url(url, drop_userinfo: bool = False):
+    """``url`` with any login it carries replaced by the sentinel.
+
+    ``user:pass@host`` becomes ``user:__set__@host`` and a secret query value
+    (``password=``, ``token=`` and the like) becomes ``__set__``. With
+    ``drop_userinfo`` the whole ``user:pass@`` part is removed instead, for
+    views that only need the address. Anything that is not a URL string is
+    returned as it came.
+    """
+    if not isinstance(url, str):
+        return url
+    parts = _split_url(url)
+    if parts is None:
+        return url
+    scheme, userinfo, hostport, path, query, fragment = parts
+    if drop_userinfo:
+        userinfo = ""
+    elif userinfo:
+        user, colon, pw = userinfo.partition(":")
+        if colon and pw:
+            userinfo = f"{user}:{SECRET_SENTINEL}"
+    query = _map_query_secrets(query, lambda _k, _v: SECRET_SENTINEL)
+    return _join_url(scheme, userinfo, hostport, path, query, fragment)
+
+
+def unmask_url(url, stored):
+    """Put the stored secrets back into a masked ``url`` from an edit.
+
+    The reverse of ``mask_url``: wherever the incoming address still carries the
+    sentinel, the matching secret from the ``stored`` address is used, so saving
+    an edit form unchanged never loses a login. A secret the user retyped is
+    kept as typed.
+    """
+    if not isinstance(url, str) or SECRET_SENTINEL not in url:
+        return url
+    parts = _split_url(url)
+    old = _split_url(stored) if isinstance(stored, str) else None
+    if parts is None or old is None:
+        return url
+    scheme, userinfo, hostport, path, query, fragment = parts
+    old_pw = old[1].partition(":")[2]
+    old_query = {}
+    for part in old[4].split("&"):
+        key, eq, value = part.partition("=")
+        if eq:
+            old_query.setdefault(key.lower(), value)
+    user, colon, pw = userinfo.partition(":")
+    if colon and pw == SECRET_SENTINEL and old_pw:
+        userinfo = f"{user}:{old_pw}"
+    query = _map_query_secrets(
+        query, lambda k, v: old_query.get(k, v) if v == SECRET_SENTINEL else v)
+    return _join_url(scheme, userinfo, hostport, path, query, fragment)
 
 
 def public_view(camera: dict) -> dict:
     """A copy safe to send to the browser: secrets replaced with the sentinel.
 
     A non-empty username or password becomes ``"__set__"`` so the UI can show
-    "a value is set" without ever receiving it; an empty one stays empty.
+    "a value is set" without ever receiving it; an empty one stays empty. A
+    login typed into an address field is masked the same way (``mask_url``).
     """
     out = dict(camera)
     for field in ("username", "password"):
         if out.get(field):
             out[field] = SECRET_SENTINEL
+    for field in _URL_FIELDS:
+        if out.get(field):
+            out[field] = mask_url(out[field])
     return out
 
 
@@ -163,6 +332,9 @@ def update(camera_id: str, data: dict) -> Optional[dict]:
             for field in ("username", "password"):
                 if patch.get(field) == SECRET_SENTINEL:
                     patch.pop(field)  # keep the stored secret
+            for field in _URL_FIELDS:
+                if field in patch:
+                    patch[field] = unmask_url(patch[field], c.get(field))
             merged = {**c, **patch}
             _validate(merged)
             cams[i] = merged

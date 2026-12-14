@@ -2,8 +2,8 @@
 
 This is the binding design for the first shippable release. Build agents:
 follow the file map and interfaces here exactly so modules integrate without
-rework. Reference implementation patterns live in the PantryRaider checkout at
-`/home/dmarafino/code/PantryRaider` (cited below as `PR:<path>`).
+rework. Reference implementation patterns live in the PantryRaider project
+(cited below as `PR:<path>`).
 
 ## Product
 

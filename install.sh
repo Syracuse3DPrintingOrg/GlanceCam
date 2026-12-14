@@ -66,7 +66,7 @@ REPO_DIR="${REPO_DIR:-$INSTALL_DIR/app}"
 # mapping below without warning on some future release. Bump this string on
 # purpose (and re-check the asset names it downloads) rather than tracking
 # latest automatically.
-GO2RTC_VERSION="${GO2RTC_VERSION:-v1.9.14}"
+GO2RTC_VERSION="${GO2RTC_VERSION:-v1.10.0}"
 
 # -- pretty output --------------------------------------------------------
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then

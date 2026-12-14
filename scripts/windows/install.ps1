@@ -65,12 +65,12 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) { $InstallDir = 'C:\GlanceCam' }
 # versions, so bump this on purpose (and re-check the asset name below) rather
 # than tracking latest.
 $Go2rtcVersion = $env:GLANCECAM_GO2RTC_VERSION
-if ([string]::IsNullOrWhiteSpace($Go2rtcVersion)) { $Go2rtcVersion = 'v1.9.14' }
+if ([string]::IsNullOrWhiteSpace($Go2rtcVersion)) { $Go2rtcVersion = 'v1.10.0' }
 
-# The official Windows embeddable Python. 3.12.x amd64. Any 3.12 release works;
+# The official Windows embeddable Python. 3.15.x amd64. Any 3.15 release works;
 # bump freely.
 $PythonVersion = $env:GLANCECAM_PYTHON_VERSION
-if ([string]::IsNullOrWhiteSpace($PythonVersion)) { $PythonVersion = '3.12.10' }
+if ([string]::IsNullOrWhiteSpace($PythonVersion)) { $PythonVersion = '3.15.3' }
 
 $RepoOwner  = 'Syracuse3DPrintingOrg'
 $RepoName   = 'GlanceCam'

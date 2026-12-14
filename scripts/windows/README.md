@@ -43,7 +43,7 @@ Everything lives under `C:\GlanceCam` (set the `GLANCECAM_DIR` environment
 variable before running to choose a different folder):
 
 - `app\` the GlanceCam app (a checkout or a snapshot of this repo)
-- `python\` a private Python 3.12 runtime, used only by GlanceCam
+- `python\` a private Python 3.15 runtime, used only by GlanceCam
 - `go2rtc\` the go2rtc streaming engine and its config
 - `data\` your cameras, settings, and secret key
 - `logs\` service logs

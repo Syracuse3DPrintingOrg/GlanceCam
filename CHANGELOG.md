@@ -7,6 +7,22 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Newer streaming engine and player.** go2rtc moves to v1.10.0 on Raspberry
+  Pi and Windows installs, along with its matching browser player, which brings
+  smoother MSE playback, better keyframe recovery after a dropped packet, and
+  fixes for several camera brands.
+- **Python 3.15 and current libraries.** The Docker image and the Windows
+  installer now run on Python 3.15 with current releases of every library, and
+  the web pages use Bootstrap 5.3.9.
+- **Tighter service sandbox on the Pi.** The GlanceCam and go2rtc services now
+  run with the system folders read-only and home folders hidden. Run the
+  installer again to apply it to an existing Pi.
+- **Squarer controls.** The toast, menu buttons and layout chips use small
+  square corners, and the full screen top bar is a solid dark strip instead of
+  a blurred one.
+
 ## [0.2.0] - 2026-07-16
 
 ### Added

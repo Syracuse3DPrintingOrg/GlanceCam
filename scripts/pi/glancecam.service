@@ -19,6 +19,18 @@ Restart=always
 RestartSec=5
 StandardOutput=journal
 StandardError=journal
+# Hardening: the service only needs its own tree under /opt/glancecam and
+# the network. /usr, /boot and /etc stay read-only, home directories are
+# hidden, and nothing it starts can gain privileges.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target

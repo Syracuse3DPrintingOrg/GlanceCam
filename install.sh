@@ -142,7 +142,9 @@ board_model() {
 # case the kiosk installer creates a dedicated "glancecam-kiosk" user (Pi OS
 # Lite run headless-then-attached, or a display plugged into a server later).
 primary_user() {
-  getent passwd 1000 2>/dev/null | cut -d: -f1
+  # "|| true": with no uid 1000 getent fails, and under pipefail that would
+  # end the whole install here instead of returning the empty answer.
+  getent passwd 1000 2>/dev/null | cut -d: -f1 || true
 }
 
 # -- args -------------------------------------------------------------------
@@ -399,16 +401,23 @@ install_go2rtc() {
   chmod +x "$INSTALL_DIR/go2rtc/go2rtc.new"
   mv -f "$INSTALL_DIR/go2rtc/go2rtc.new" "$INSTALL_DIR/go2rtc/go2rtc"
 
-  # Adapt the base config for native mode: the REST API stays on loopback
-  # (nothing needs it from the LAN; the app reverse-proxies stream traffic),
-  # WebRTC (8555) stays open on all interfaces so LAN browsers can connect.
-  sed 's/listen: ":1984"/listen: "127.0.0.1:1984"/' "$REPO_DIR/docker/go2rtc/go2rtc.yaml" \
-    > "$INSTALL_DIR/go2rtc/go2rtc.yaml"
+  # Adapt the base config for native mode: the REST API and the RTSP server
+  # stay on loopback (nothing needs them from the LAN; the app reverse-proxies
+  # stream traffic), WebRTC (8555) stays open on all interfaces so LAN
+  # browsers can connect. go2rtc keeps each camera's address, login included,
+  # in this file, so it is created owner-only.
+  rm -f "$INSTALL_DIR/go2rtc/go2rtc.yaml"
+  ( umask 077
+    sed -e 's/listen: ":1984"/listen: "127.0.0.1:1984"/' \
+        -e 's/listen: ":8554"/listen: "127.0.0.1:8554"/' \
+        "$REPO_DIR/docker/go2rtc/go2rtc.yaml" > "$INSTALL_DIR/go2rtc/go2rtc.yaml" )
 }
 
 install_app_tree() {
   say "Installing Python dependencies (this can take a minute)"
+  # The data directory holds camera logins: the service user only.
   mkdir -p "$INSTALL_DIR/data"
+  chmod 700 "$INSTALL_DIR/data"
   if [ ! -x "$INSTALL_DIR/venv/bin/python" ]; then
     python3 -m venv "$INSTALL_DIR/venv"
   fi

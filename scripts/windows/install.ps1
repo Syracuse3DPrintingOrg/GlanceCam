@@ -345,8 +345,9 @@ api:
 webrtc:
   listen: ":8555"
 
+# Only go2rtc itself uses its RTSP server, so it stays on this PC.
 rtsp:
-  listen: ":8554"
+  listen: "127.0.0.1:8554"
 
 log:
   level: info

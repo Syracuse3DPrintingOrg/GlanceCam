@@ -15,6 +15,8 @@ StandardError=journal
 # Hardening: the service only needs its own tree under /opt/glancecam and
 # the network. /usr, /boot and /etc stay read-only, home directories are
 # hidden, and nothing it starts can gain privileges.
+# Camera logins live in the files these services write: owner-only.
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

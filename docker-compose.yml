@@ -19,7 +19,7 @@ services:
       - GLANCECAM_GO2RTC_URL=http://go2rtc:1984
     # Dev workflow: mount the code and run with --reload. The published image's
     # default command omits --reload.
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--no-proxy-headers"]
     volumes:
       - ./service/app:/srv/service/app
       - ./data:/srv/service/data

@@ -20,6 +20,11 @@ on:
       - .github/workflows/install-smoke.yml
   workflow_dispatch:
 
+# Read-only: this job runs an installer and its downloads, and needs nothing
+# more than a checkout.
+permissions:
+  contents: read
+
 jobs:
   native-install:
     runs-on: ubuntu-latest

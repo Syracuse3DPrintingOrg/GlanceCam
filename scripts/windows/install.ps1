@@ -313,7 +313,7 @@ function Install-Python {
 function Install-Go2rtc {
     New-Item -ItemType Directory -Force -Path $Go2rtcDir | Out-Null
     # Windows amd64 asset for the pinned version, verified against the GitHub
-    # releases API: go2rtc_win64.zip, which contains a single go2rtc.exe.
+    # releases API: go2rtc_win64.zip, which holds a single exe.
     $url = "https://github.com/AlexxIT/go2rtc/releases/download/$Go2rtcVersion/go2rtc_win64.zip"
     $tmpZip = Join-Path $env:TEMP ("go2rtc-" + [guid]::NewGuid().ToString('N') + '.zip')
     $tmpDir = Join-Path $env:TEMP ("go2rtc-" + [guid]::NewGuid().ToString('N'))
@@ -321,7 +321,9 @@ function Install-Go2rtc {
     Write-Step "Installing go2rtc $Go2rtcVersion"
     if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
     Expand-Archive -Path $tmpZip -DestinationPath $tmpDir -Force
-    $exe = Get-ChildItem -Path $tmpDir -Filter 'go2rtc.exe' -Recurse | Select-Object -First 1
+    # v1.10.0 renamed the exe inside the zip to go2rtc_windows_amd64.exe;
+    # older releases ship go2rtc.exe. Take either, install it as go2rtc.exe.
+    $exe = Get-ChildItem -Path $tmpDir -Filter 'go2rtc*.exe' -Recurse | Select-Object -First 1
     if (-not $exe) { Die 'go2rtc.exe was not found in the downloaded archive.' }
     Copy-Item -Path $exe.FullName -Destination $Go2rtcExe -Force
     Remove-Item -Force $tmpZip -ErrorAction SilentlyContinue

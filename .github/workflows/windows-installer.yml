@@ -105,7 +105,9 @@ jobs:
           Invoke-WebRequest -Uri $g2url -OutFile $g2zip -UseBasicParsing
           $g2tmp = Join-Path $env:RUNNER_TEMP 'go2rtc-extract'
           Expand-Archive -Path $g2zip -DestinationPath $g2tmp -Force
-          $exe = Get-ChildItem -Path $g2tmp -Filter 'go2rtc.exe' -Recurse | Select-Object -First 1
+          # v1.10.0 renamed the exe inside the zip to go2rtc_windows_amd64.exe;
+          # older releases ship go2rtc.exe. Take either, install it as go2rtc.exe.
+          $exe = Get-ChildItem -Path $g2tmp -Filter 'go2rtc*.exe' -Recurse | Select-Object -First 1
           if (-not $exe) { throw "go2rtc.exe not found in the downloaded archive" }
           Copy-Item -Path $exe.FullName -Destination (Join-Path $g2dir 'go2rtc.exe') -Force
           # Config adapted from docker/go2rtc/go2rtc.yaml: REST API on loopback

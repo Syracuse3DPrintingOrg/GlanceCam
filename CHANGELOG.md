@@ -27,6 +27,9 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
 - **The streaming engine's RTSP port is no longer open to the network** on
   Raspberry Pi and Windows installs. Only GlanceCam itself uses it. Run the
   installer again to apply this.
+- **The streaming engine answers only the calls GlanceCam makes.** The rest of
+  its own control API and web pages are switched off. Run the installer again
+  to apply this, or on Docker download the current `docker/go2rtc/go2rtc.yaml`.
 - **Snapshots are always pictures.** A snapshot address that answers with
   anything other than an image, or with an endless stream, is skipped and the
   tile falls back to a frame from the live stream.
@@ -55,6 +58,8 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
 
 ### Changed
 
+- **The test suite runs on every push.** A new GitHub Actions workflow runs the
+  tests and the import check, so a broken change is caught before it ships.
 - **Newer streaming engine and player.** go2rtc moves to v1.10.0 on Raspberry
   Pi and Windows installs, along with its matching browser player, which brings
   smoother MSE playback, better keyframe recovery after a dropped packet, and

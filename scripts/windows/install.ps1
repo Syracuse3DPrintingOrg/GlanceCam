@@ -340,6 +340,14 @@ function Install-Go2rtc {
 
 api:
   listen: "127.0.0.1:1984"
+  # Only the calls GlanceCam makes. Everything else in go2rtc's own API and
+  # web pages is switched off.
+  allow_paths:
+    - "/api"
+    - "/api/streams"
+    - "/api/ws"
+    - "/api/frame.jpeg"
+    - "/api/stream.mjpeg"
 
 # WebRTC must be reachable from LAN browsers. TCP plus UDP on 8555.
 webrtc:

@@ -119,6 +119,12 @@ jobs:
           # streams through go2rtc's REST API at runtime, so none are listed here.
           api:
             listen: "127.0.0.1:1984"
+            allow_paths:
+              - "/api"
+              - "/api/streams"
+              - "/api/ws"
+              - "/api/frame.jpeg"
+              - "/api/stream.mjpeg"
           webrtc:
             listen: ":8555"
           rtsp:

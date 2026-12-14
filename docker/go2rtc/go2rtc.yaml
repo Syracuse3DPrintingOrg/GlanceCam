@@ -4,6 +4,14 @@
 
 api:
   listen: ":1984"
+  # Only the calls GlanceCam makes. Everything else in go2rtc's own API and
+  # web pages is switched off.
+  allow_paths:
+    - "/api"
+    - "/api/streams"
+    - "/api/ws"
+    - "/api/frame.jpeg"
+    - "/api/stream.mjpeg"
 
 # WebRTC must be reachable from LAN browsers, so this port is published to the
 # host in the compose files. TCP plus UDP.

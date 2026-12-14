@@ -109,7 +109,7 @@ async def camera_popup(payload: CameraPopupPayload, request: Request):
     if not match:
         return {"ok": False, "error": "No matching camera is configured."}
     cam_id, name = match
-    seconds = payload.seconds if payload.seconds and payload.seconds > 0 else _DEFAULT_POPUP_SECONDS
+    seconds = ha_events.clamp_seconds(payload.seconds) or _DEFAULT_POPUP_SECONDS
     eid = ha_events.add_camera_popup(cam_id, seconds=seconds, name=name)
     return {"ok": True, "id": eid, "camera": cam_id}
 

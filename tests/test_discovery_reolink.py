@@ -104,3 +104,31 @@ def test_clean_host_strips_scheme():
 
 def test_probe_empty_host():
     assert reolink.probe("")["ok"] is False
+
+
+def _probe_against(monkeypatch, handler):
+    """Run ``reolink.probe`` with every HTTP request answered by ``handler``."""
+    import httpx
+    real = httpx.Client
+    monkeypatch.setattr(reolink.httpx, "Client",
+                        lambda **kw: real(transport=httpx.MockTransport(handler)))
+    return reolink.probe("192.168.1.20", "admin", "pw")
+
+
+def test_probe_of_a_device_that_is_not_reolink_fails_cleanly(monkeypatch):
+    import httpx
+    # Another brand's web server: a 200 page where Reolink would send JSON.
+    result = _probe_against(
+        monkeypatch, lambda req: httpx.Response(200, text="<html>login</html>"))
+    assert result["ok"] is False
+    assert "Reolink" in result["error"]
+
+
+def test_probe_survives_json_of_the_wrong_shape(monkeypatch):
+    import httpx
+    for body in ('[{"code": 0, "value": []}]', '"text"', '[{"code": 0, "value": {"Token": "x"}}]'):
+        result = _probe_against(
+            monkeypatch,
+            lambda req, body=body: httpx.Response(
+                200, text=body, headers={"content-type": "application/json"}))
+        assert result["ok"] is False

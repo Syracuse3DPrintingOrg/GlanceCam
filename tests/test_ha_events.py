@@ -41,6 +41,10 @@ def test_clamp_seconds():
     assert ha_events.clamp_seconds("12") == 12
     assert ha_events.clamp_seconds("abc") == 0
     assert ha_events.clamp_seconds(None) == 0
+    # Bounded above, and infinity or NaN is just "unparseable".
+    assert ha_events.clamp_seconds(10 ** 12) == ha_events.MAX_POPUP_SECONDS
+    assert ha_events.clamp_seconds(float("inf")) == 0
+    assert ha_events.clamp_seconds(float("nan")) == 0
 
 
 # ---- Prune: count cap and age cutoff (synthetic timestamps, no wall clock) --
@@ -185,6 +189,32 @@ def test_camera_popup_accepts_fractional_seconds(evstore):
     ev = next(e for e in client.get("/events/poll?since=0").json()["events"]
               if e["type"] == "camera" and e["camera_id"] == cam["id"])
     assert ev["seconds"] == 12
+
+
+def test_camera_popup_duration_is_bounded(evstore):
+    from app.services import cameras as camera_store
+    cam = camera_store.add({"name": "Yard", "main_url": "rtsp://192.168.1.30/s"})
+    client = TestClient(app, client=("192.168.1.9", 5000))
+
+    def popup(raw_seconds):
+        r = client.post("/events/camera-popup",
+                        content='{"camera": "Yard", "seconds": %s}' % raw_seconds,
+                        headers={"content-type": "application/json"})
+        assert r.status_code == 200 and r.json()["ok"] is True
+        return next(e for e in reversed(client.get("/events/poll?since=0").json()["events"])
+                    if e["camera_id"] == cam["id"])["seconds"]
+
+    assert popup("1e12") == ha_events.MAX_POPUP_SECONDS
+    assert popup("1e999") == 20       # infinity: the default duration
+    assert popup("-3") == 20
+
+
+def test_notify_message_is_capped(evstore):
+    client = TestClient(app, client=("192.168.1.9", 5000))
+    r = client.post("/events/notify", json={"message": "x" * 5000})
+    assert r.status_code == 200
+    ev = client.get("/events/poll?since=0").json()["events"][-1]
+    assert len(ev["message"]) == ha_events.MAX_MESSAGE_CHARS
 
 
 def test_notify_requires_message(evstore):

@@ -371,7 +371,10 @@ function makeRow(prop, extraCreds) {
         `</div>`;
       const nameEl = actions.querySelector('.gc-row-name');
       actions.querySelector('[data-a="add"]').addEventListener('click', async (e) => {
-        const ok = await addProposal(prop, nameEl.value, url, getActiveCreds(), null, e.currentTarget);
+        // The login this row was found with (the Reolink form's, for example)
+        // comes first; the shared camera login is the fallback.
+        const rowCreds = (creds.credential_id || creds.username) ? creds : getActiveCreds();
+        const ok = await addProposal(prop, nameEl.value, url, rowCreds, null, e.currentTarget);
         if (ok) { setState('added'); maybeSaveLogin(); }
         else { note.textContent = 'Could not add it. Open Details to check the address.'; }
       });

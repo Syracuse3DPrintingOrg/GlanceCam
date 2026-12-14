@@ -147,6 +147,10 @@ def build_proposals(host: str, channels: list, dev_info: dict,
 
 # --- network ----------------------------------------------------------------
 
+_NOT_REOLINK = ("That address answered, but not like a Reolink camera. Check "
+                "the address, or add the camera another way.")
+
+
 def _clean_host(host: str) -> str:
     """A bare host from what a user might paste (drops a scheme and trailing /)."""
     h = (host or "").strip().rstrip("/")
@@ -217,12 +221,20 @@ def probe(host: str, username: str = "", password: str = "",
         except httpx.HTTPError as exc:
             last_error = f"Could not reach the camera: {exc}"
             continue
+        except (ValueError, TypeError, AttributeError):
+            # Something answered, but not with Reolink's JSON (another brand's
+            # web page, a router). Try the next scheme, then say so plainly.
+            last_error = _NOT_REOLINK
+            continue
         if not result.get("ok"):
             return result  # a real auth rejection: do not retry another scheme
-        dev_info = parse_dev_info(result.get("dev_info"))
-        channels = parse_channels(dev_info, result.get("channel_status"))
-        proposals = build_proposals(h, channels, dev_info, username=username,
-                                    scheme=scheme)
+        try:
+            dev_info = parse_dev_info(result.get("dev_info"))
+            channels = parse_channels(dev_info, result.get("channel_status"))
+            proposals = build_proposals(h, channels, dev_info, username=username,
+                                        scheme=scheme)
+        except (ValueError, TypeError, AttributeError):
+            return {"ok": False, "error": _NOT_REOLINK}
         return {"ok": True, "proposals": proposals, "device": dev_info,
                 "error": ""}
     return {"ok": False, "error": last_error}

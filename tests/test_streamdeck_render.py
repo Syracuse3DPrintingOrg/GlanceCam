@@ -84,3 +84,25 @@ def test_long_name_still_renders_within_the_key():
     # A name far wider than the key must not raise; it is trimmed to fit.
     img = render.compose_key(*KEY, _jpeg_bytes(), "A very long camera name that overflows")
     assert img.size == KEY
+
+
+def _png_header(width: int, height: int) -> bytes:
+    """A tiny PNG that declares ``width`` x ``height`` (its pixel data is empty)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body)))
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(b"")) + chunk(b"IEND", b""))
+
+
+def test_image_from_jpeg_refuses_an_oversized_picture():
+    # Neither a size Pillow itself rejects nor one it would only warn about may
+    # reach the decoder or raise out of the draw loop.
+    assert render.image_from_jpeg(_png_header(20000, 20000), KEY) is None
+    assert render.image_from_jpeg(_png_header(13000, 13000), KEY) is None
+    assert render.compose_key(KEY[0], KEY[1], _png_header(20000, 20000), "Porch") is not None

@@ -34,6 +34,11 @@ _TTL_SECONDS = 120
 
 _VALID_LEVELS = ("info", "success", "warning", "error")
 
+# The longest a pop-up may hold the display (one day), and the longest toast
+# text kept. Both arrive from the network, so both are bounded here.
+MAX_POPUP_SECONDS = 24 * 60 * 60
+MAX_MESSAGE_CHARS = 500
+
 _lock = threading.Lock()
 _store: Optional[StateFile] = None
 _store_path: Optional[Path] = None
@@ -62,12 +67,15 @@ def normalize_level(level: str) -> str:
 
 
 def clamp_seconds(seconds) -> int:
-    """A non-negative integer duration; anything unparseable becomes 0."""
+    """A whole-number duration from 0 to ``MAX_POPUP_SECONDS``.
+
+    Anything unparseable (including infinity and NaN) becomes 0.
+    """
     try:
         s = int(seconds)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
-    return max(0, s)
+    return max(0, min(s, MAX_POPUP_SECONDS))
 
 
 def _prune(events: list, now: float) -> list:
@@ -108,7 +116,7 @@ def add_camera_popup(camera_id: str, seconds: int = 0, name: str = "") -> int:
     return _add({
         "type": "camera",
         "camera_id": str(camera_id or ""),
-        "name": str(name or ""),
+        "name": str(name or "")[:MAX_MESSAGE_CHARS],
         "seconds": clamp_seconds(seconds),
     })
 
@@ -117,7 +125,7 @@ def add_notify(message: str, level: str = "info") -> int:
     """Queue a notification toast for the display."""
     return _add({
         "type": "notify",
-        "message": str(message or ""),
+        "message": str(message or "")[:MAX_MESSAGE_CHARS],
         "level": normalize_level(level),
     })
 

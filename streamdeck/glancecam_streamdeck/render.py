@@ -90,6 +90,10 @@ def _center_crop_to_aspect(image: "Image.Image", target_w: int, target_h: int) -
     return image.crop((0, top, src_w, top + new_h))
 
 
+# The largest source still decoded for a key, per side (8K video is 7680 wide).
+_MAX_SOURCE_SIDE = 8192
+
+
 def image_from_jpeg(data: bytes, size: tuple[int, int]) -> "Image.Image | None":
     """Decode ``data`` into an RGB image cropped and resized to ``size``.
 
@@ -104,9 +108,13 @@ def image_from_jpeg(data: bytes, size: tuple[int, int]) -> "Image.Image | None":
         return None
     try:
         with Image.open(io.BytesIO(data)) as src:
+            # A still far larger than any camera sends is refused before it is
+            # decoded: a few bytes can declare a picture that fills memory.
+            if src.width > _MAX_SOURCE_SIDE or src.height > _MAX_SOURCE_SIDE:
+                return None
             src.load()
             image = src.convert("RGB")
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001 - Pillow has its own error types for a bad image
         return None
     cropped = _center_crop_to_aspect(image, width, height)
     return cropped.resize((width, height), Image.LANCZOS)

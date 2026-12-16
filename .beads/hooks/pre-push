@@ -1,4 +1,10 @@
 #!/usr/bin/env sh
+# Both beads and the attribution check read the refs being pushed from stdin, so keep
+# a copy and give each one the same input.
+_ref_list=$(mktemp) || exit 1
+trap 'rm -f "$_ref_list"' EXIT
+cat > "$_ref_list"
+exec < "$_ref_list"
 # --- BEGIN BEADS INTEGRATION v1.0.4 ---
 # This section is managed by beads. Do not remove these markers.
 if command -v bd >/dev/null 2>&1; then
@@ -22,3 +28,9 @@ if command -v bd >/dev/null 2>&1; then
   if [ $_bd_exit -ne 0 ]; then exit $_bd_exit; fi
 fi
 # --- END BEADS INTEGRATION v1.0.4 ---
+
+# Refuse a push that carries AI attribution or a personal commit address.
+_root=$(git rev-parse --show-toplevel) || exit 1
+if [ -f "$_root/scripts/attribution-check.sh" ]; then
+  bash "$_root/scripts/attribution-check.sh" --pre-push < "$_ref_list" || exit 1
+fi

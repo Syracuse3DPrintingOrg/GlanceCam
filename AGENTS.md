@@ -106,6 +106,7 @@ commit messages, and UI copy.
 ## Build and Test
 
 ```bash
+git config core.hooksPath .beads/hooks  # once per clone: beads and attribution hooks
 docker compose up -d --build          # dev stack (app + go2rtc)
 
 # local smoke test deps:
@@ -136,9 +137,16 @@ import smoke test above. A user-facing change also needs a CHANGELOG entry.
 ## Authorship and Git
 
 - **All commits are authored by
-  `BillNyeDegrasseTyson <BillNyeDegrasseTyson@users.noreply.github.com>`**.
-  Never add Co-Authored-By trailers, AI attributions, or session links to
-  commit messages.
+  `BillNyeDegrasseTyson <BillNyeDegrasseTyson@users.noreply.github.com>`**,
+  a GitHub noreply address. Never commit with a personal address.
+- **No AI attribution anywhere**: no Co-Authored-By trailer naming an
+  assistant, no "Generated with" line, no session link or trailer, in commit
+  messages, pull request, issue or release text, code comments, or workflow
+  comments.
+- The guard: `scripts/attribution-check.sh`, called from the `commit-msg` and
+  `pre-push` hooks in `.beads/hooks/`. A fresh clone turns them on with
+  `git config core.hooksPath .beads/hooks`. The `Attribution` workflow checks
+  every push and pull request in CI.
 - Development happens on **`main`** directly.
 - **Commit and push are part of done** for beads work and any load-bearing
   change (code, docs, instructions, provisioning). The deployed fleet updates

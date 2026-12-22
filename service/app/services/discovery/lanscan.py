@@ -59,6 +59,9 @@ SNAPSHOT_PATHS_BRANDS = (
 
 # A camera's little web server is slower to answer than its port is to open.
 HTTP_TIMEOUT = 1.5
+# Long enough for a camera on weak Wi-Fi, and for one resend of a lost first
+# packet, which the system waits a second to do.
+CONNECT_TIMEOUT = 1.5
 
 # Refuse anything larger than a /22 (1024 hosts): a bigger sweep is slow and is
 # almost never what a home user wants.
@@ -207,7 +210,7 @@ def _proposal(ip: str, open_ports: list, snapshot_url: str, rtsp: bool,
     }
 
 
-def probe_camera(ip: str, timeout: float = 0.6,
+def probe_camera(ip: str, timeout: float = CONNECT_TIMEOUT,
                  fetch: Optional[Callable] = None) -> Optional[dict]:
     """Probe one host. Returns a proposal dict when it looks like a camera, else
     None (no camera port open, or an open port that fingerprints as nothing).
@@ -403,7 +406,7 @@ def parse_ranges(text: str) -> list:
     return nets
 
 
-def scan(cidr: str, timeout: float = 0.6, concurrency: int = 64,
+def scan(cidr: str, timeout: float = CONNECT_TIMEOUT, concurrency: int = 64,
          fetch: Optional[Callable] = None,
          report: Optional[Callable[[int, int], None]] = None) -> dict:
     """Scan one or more network ranges for IP cameras.

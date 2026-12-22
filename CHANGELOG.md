@@ -7,6 +7,13 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-22
+
+### Fixed
+
+- **Network Search no longer misses cameras on weak Wi-Fi.** It now waits long
+  enough for a camera that is slow to answer.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

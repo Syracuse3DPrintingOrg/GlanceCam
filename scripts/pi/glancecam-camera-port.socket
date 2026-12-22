@@ -1,5 +1,7 @@
 [Unit]
 Description=GlanceCam camera port requests
+# Starts and stops with GlanceCam: without it nobody has a use for the helper.
+PartOf=glancecam.service
 
 [Socket]
 # Only GlanceCam's own account (and root) may ask. The helper checks the
@@ -11,4 +13,4 @@ SocketMode=0660
 RemoveOnStop=yes
 
 [Install]
-WantedBy=sockets.target
+WantedBy=glancecam.service

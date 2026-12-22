@@ -11,12 +11,14 @@ on:
     paths:
       - install.sh
       - scripts/pi/**
+      - deploy/**
       - .github/workflows/install-smoke.yml
   push:
     branches: [main]
     paths:
       - install.sh
       - scripts/pi/**
+      - deploy/**
       - .github/workflows/install-smoke.yml
   workflow_dispatch:
 
@@ -32,42 +34,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      # install.sh's fetch_repo() only ever pulls from git (falling back to
-      # a GitHub tarball); pointed at a bare URL it would fetch the published
-      # main branch, not the checkout under test. Giving it a branch ref that
-      # points at this exact commit, on this exact checkout used as a local
-      # git remote, makes REPO_URL=/repo REPO_BRANCH=ci-smoke clone from the
-      # mounted working tree instead of the network, so the smoke test
-      # exercises the install.sh actually being changed (including on a PR
-      # that has not merged yet).
-      - name: Point a local branch at this checkout
-        run: git branch -f ci-smoke HEAD
-
       - name: Write the in-container smoke script
         run: |
           cat > /tmp/install-smoke.sh <<'SMOKE'
           #!/usr/bin/env bash
           set -euo pipefail
 
-          echo "==> Seeding the app tree from the mounted checkout"
-          # The mount is read-only and only exists for this run, so copy the
-          # code under test into place and tell install.sh to skip its network
-          # fetch. This exercises the exact commit, not a branch on GitHub.
-          mkdir -p /opt/glancecam/app
-          cp -a /repo/. /opt/glancecam/app/
-
+          # The mounted checkout is the code under test, so it is installed
+          # from there and never from a branch on GitHub.
           echo "==> Running install.sh (native mode, services and kiosk skipped)"
           export DEBIAN_FRONTEND=noninteractive
-          export GLANCECAM_MODE=native
           export FORCE_PI=1
           export FORCE_DISPLAY=0
-          export GLANCECAM_KIOSK=false
           export GLANCECAM_SKIP_SERVICES=1
-          export GLANCECAM_SKIP_FETCH=1
-          bash /opt/glancecam/app/install.sh
+          GLANCECAM_MODE=native GLANCECAM_KIOSK=false GLANCECAM_SOURCE=/repo \
+            bash /repo/install.sh
 
-          echo "==> Verifying the repo was fetched from the mounted checkout"
+          echo "==> Verifying the app tree is in place"
           test -f /opt/glancecam/app/service/app/main.py
+          test ! -e /opt/glancecam/app.new
 
           echo "==> Verifying the go2rtc binary was downloaded"
           bin=/opt/glancecam/go2rtc/go2rtc
@@ -99,6 +84,27 @@ jobs:
           from app.main import app
           print('app import OK:', app.title if hasattr(app, 'title') else app)
           ")
+
+          echo "==> An update that cannot download changes nothing"
+          echo 'camera data' > /opt/glancecam/data/keep
+          if GLANCECAM_MODE=native REPO_URL=/nowhere TARBALL_URL=file:///nowhere \
+              bash /repo/install.sh; then
+            echo "the update should have failed"; exit 1
+          fi
+          test -f /opt/glancecam/app/service/app/main.py
+
+          echo "==> Installing with DDT beside its launcher"
+          mkdir -p /etc/ddt /opt/ddt/launcher
+          echo '{"tool": "launcher", "home": true}' > /etc/ddt/launcher.json
+          name=$(cat /etc/hostname)
+          FORCE_DISPLAY=1 bash /repo/deploy/ddt/install.sh
+          test -f /opt/glancecam/app/service/app/main.py
+          test ! -e /opt/glancecam/app/.git
+          grep -q 'camera data' /opt/glancecam/data/keep
+          test ! -f /etc/systemd/system/glancecam-kiosk.service
+          test "$name" = "$(cat /etc/hostname)"
+          test -s /opt/ddt/glancecam/.ddt-icon.svg
+          python3 -c "import json; r = json.load(open('/etc/ddt/glancecam.json')); assert (r['tool'], r['port'], r['home']) == ('glancecam', 9292, False)"
 
           echo "==> All smoke checks passed"
           SMOKE

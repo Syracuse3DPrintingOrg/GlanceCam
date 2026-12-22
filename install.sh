@@ -29,17 +29,27 @@
 #   GLANCECAM_MODE       native | docker      (default: see above)
 #   GLANCECAM_KIOSK       auto | true | false  (default: auto -- installs the
 #                          kiosk only if a display is attached; native mode only)
-#   GLANCECAM_ROTATION    normal | 90 | 180 | 270   (default: normal)
-#   GLANCECAM_HOSTNAME    <name>               (default: glance -- on a Pi the box
+#   GLANCECAM_ROTATION    normal | 90 | 180 | 270   (default: the rotation
+#                          chosen before, or normal)
+#   GLANCECAM_HOSTNAME    <name> | keep        (default: glance -- on a Pi the box
 #                          answers at <name>.local; a -2/-3 suffix is added when
-#                          the name is already taken on the LAN. Native Pi only.)
+#                          the name is already taken on the LAN. keep leaves the
+#                          name alone. Native Pi only.)
 #   GLANCECAM_TOUCH       auto | ads7846 | usb | none  (default: auto -- kiosk
 #                          touchscreen calibration; native kiosk only)
 #   GLANCECAM_TOUCH_MATRIX "a b c d e f"       (override the libinput calibration
-#                          matrix; default: derived from GLANCECAM_ROTATION)
+#                          matrix; default: the one in use, or derived from
+#                          GLANCECAM_ROTATION when that is given)
 #   GLANCECAM_STREAMDECK  auto | true | false  (default: auto -- installs the
 #                          Stream Deck controller only when an Elgato deck is
 #                          attached; native mode only)
+#   GLANCECAM_SOURCE      <folder>             (install from a copy of the
+#                          repository on this machine instead of GitHub; native
+#                          mode only)
+#
+# On a device whose screen belongs to the DDT launcher, the kiosk, touch
+# calibration, hostname and Stream Deck are left as they are, and GlanceCam
+# opens from the launcher.
 #
 # Flags mirror the first three settings: --mode, --kiosk, --rotation, plus
 # --yes (skip the one interactive prompt this script ever asks, redundant
@@ -129,6 +139,14 @@ has_display() {
   return 1
 }
 
+# The DDT launcher owns the screen of the device it is installed on; its install
+# record says so. Other tools open inside it.
+DDT_RECORDS="${DDT_RECORDS:-/etc/ddt}"
+DDT_TOOLS="${DDT_TOOLS:-/opt/ddt}"
+has_ddt_launcher() {
+  grep -qsE '"home": *true' "$DDT_RECORDS"/*.json
+}
+
 board_model() {
   local f
   for f in /proc/device-tree/model /sys/firmware/devicetree/base/model; do
@@ -150,7 +168,7 @@ primary_user() {
 # -- args -------------------------------------------------------------------
 GLANCECAM_MODE="${GLANCECAM_MODE:-}"
 GLANCECAM_KIOSK="${GLANCECAM_KIOSK:-auto}"
-GLANCECAM_ROTATION="${GLANCECAM_ROTATION:-normal}"
+GLANCECAM_ROTATION="${GLANCECAM_ROTATION:-}"
 # Hostname: empty means "use the brand default (glance) but only take over a
 # stock/unset name". A non-empty value is an explicit request that always wins
 # (with collision suffixing), so remember whether one was given.
@@ -159,6 +177,9 @@ HOSTNAME_EXPLICIT=0; [ -n "$GLANCECAM_HOSTNAME" ] && HOSTNAME_EXPLICIT=1
 GLANCECAM_TOUCH="${GLANCECAM_TOUCH:-auto}"
 GLANCECAM_TOUCH_MATRIX="${GLANCECAM_TOUCH_MATRIX:-}"
 GLANCECAM_STREAMDECK="${GLANCECAM_STREAMDECK:-auto}"
+GLANCECAM_SOURCE="${GLANCECAM_SOURCE:-}"
+ROTATION_FILE="/etc/glancecam/kiosk-rotation"
+TOUCH_RULES="/etc/udev/rules.d/99-glancecam-touch.rules"
 ASSUME_YES=0
 
 usage() {
@@ -193,6 +214,16 @@ while [ $# -gt 0 ]; do
     *) die "Unknown argument: $1 (see --help)" ;;
   esac
 done
+
+# An update keeps the rotation and touch calibration chosen at install time.
+# A rotation given now also resets the calibration, which belongs to it.
+if [ -z "$GLANCECAM_ROTATION" ]; then
+  GLANCECAM_ROTATION="$(cat "$ROTATION_FILE" 2>/dev/null || true)"
+  case "$GLANCECAM_ROTATION" in normal|90|180|270) : ;; *) GLANCECAM_ROTATION="normal" ;; esac
+  if [ -z "$GLANCECAM_TOUCH_MATRIX" ] && [ -r "$TOUCH_RULES" ]; then
+    GLANCECAM_TOUCH_MATRIX="$(sed -n 's/.*LIBINPUT_CALIBRATION_MATRIX}="\([-0-9. ]*\)".*/\1/p' "$TOUCH_RULES" | tail -n 1)"
+  fi
+fi
 
 case "$GLANCECAM_ROTATION" in
   normal|0|90|180|270) : ;;
@@ -230,6 +261,15 @@ case "$GLANCECAM_MODE" in
   *) die "--mode must be docker or native (got: $GLANCECAM_MODE)" ;;
 esac
 
+HAS_LAUNCHER=false
+if [ "$GLANCECAM_MODE" = "native" ] && has_ddt_launcher; then
+  HAS_LAUNCHER=true
+  [ "$GLANCECAM_KIOSK" = "true" ] && warn "The DDT launcher has this screen; not installing the kiosk"
+  GLANCECAM_KIOSK=false
+  [ "$GLANCECAM_STREAMDECK" = "auto" ] && GLANCECAM_STREAMDECK=false
+  GLANCECAM_HOSTNAME="${GLANCECAM_HOSTNAME:-keep}"
+fi
+
 ENABLE_KIOSK=false
 if [ "$GLANCECAM_MODE" = "native" ]; then
   case "$GLANCECAM_KIOSK" in
@@ -255,63 +295,62 @@ banner() {
   say "Mode: $GLANCECAM_MODE"
   if [ "$GLANCECAM_MODE" = "native" ]; then
     say "Display attached: $([ "$HAS_DISPLAY" = true ] && echo yes || echo no)"
-    say "Kiosk: $ENABLE_KIOSK$([ "$GLANCECAM_ROTATION" != normal ] && printf ' (rotated %s)' "$GLANCECAM_ROTATION")"
+    if [ "$HAS_LAUNCHER" = true ]; then
+      say "Screen: opens from the DDT launcher"
+    else
+      say "Kiosk: $ENABLE_KIOSK$([ "$GLANCECAM_ROTATION" != normal ] && printf ' (rotated %s)' "$GLANCECAM_ROTATION")"
+    fi
   fi
   hr
 }
 banner
 
 # -- fetch the app tree --------------------------------------------------
-# Always fetches on every run (this IS the update path); never reads from a
-# local checkout or relies on this script's own location on disk, so it
-# behaves identically whether it was saved to a file or piped straight into
-# bash.
+# Fetches on every run (this IS the update path), into a folder beside the
+# running copy that takes its place only once it is complete. An update that
+# cannot reach GitHub leaves the installed version as it was.
+STAGE_DIR="$REPO_DIR.new"
+
+fetch_from_source() {
+  say "Copying GlanceCam from $GLANCECAM_SOURCE"
+  tar -C "$GLANCECAM_SOURCE" --exclude=./.git --exclude=./.beads --exclude=./.venv \
+    --exclude=./data -cf - . | tar -C "$STAGE_DIR" --no-same-owner -xf -
+}
+
 fetch_via_git() {
   command -v git >/dev/null 2>&1 || return 1
-  if [ -d "$REPO_DIR/.git" ]; then
-    say "Updating existing checkout at $REPO_DIR"
-    git -C "$REPO_DIR" fetch --depth 1 origin "$REPO_BRANCH" || return 1
-    git -C "$REPO_DIR" reset --hard "origin/$REPO_BRANCH" || return 1
-  else
-    say "Cloning GlanceCam to $REPO_DIR"
-    rm -rf "$REPO_DIR"
-    git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" "$REPO_DIR" || return 1
-  fi
-  return 0
+  say "Downloading GlanceCam ($REPO_BRANCH)"
+  git clone --quiet --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" "$STAGE_DIR"
 }
 
 fetch_via_tarball() {
-  say "git unavailable; downloading a tarball of $REPO_BRANCH instead"
-  command -v curl >/dev/null 2>&1 || die "Neither git nor curl is available; cannot fetch GlanceCam."
-  rm -rf "$REPO_DIR"
-  mkdir -p "$REPO_DIR"
-  curl -fsSL "$TARBALL_URL" | tar -xz --strip-components=1 -C "$REPO_DIR" \
-    || die "Could not download or extract $TARBALL_URL"
+  say "Downloading GlanceCam ($REPO_BRANCH) as an archive"
+  curl -fsSL "$TARBALL_URL" | tar -xz --strip-components=1 -C "$STAGE_DIR"
 }
+
+empty_stage() { rm -rf "$STAGE_DIR" && mkdir -p "$STAGE_DIR"; }
 
 fetch_repo() {
   mkdir -p "$INSTALL_DIR"
-  # A pre-populated checkout (the CI smoke test copies the repo into place and
-  # sets this) skips the network fetch entirely, so the installer runs against
-  # exactly the code under test rather than a branch that only exists locally.
+  # A checkout someone already put in place (used by tests) is left alone.
   if [ -n "${GLANCECAM_SKIP_FETCH:-}" ] && [ -e "$REPO_DIR/service/app/main.py" ]; then
     ok "Using the checkout already at $REPO_DIR (fetch skipped)"
     return 0
   fi
-  if fetch_via_git; then
-    ok "Repo ready at $REPO_DIR"
-    return 0
+  empty_stage
+  if [ -n "$GLANCECAM_SOURCE" ]; then
+    fetch_from_source || { rm -rf "$STAGE_DIR"; die "Could not copy $GLANCECAM_SOURCE"; }
+  elif ! fetch_via_git; then
+    empty_stage
+    fetch_via_tarball || { rm -rf "$STAGE_DIR"; die "Could not download GlanceCam. Nothing was changed; check the internet connection and try again."; }
   fi
-  warn "git clone/update failed or git is not installed; trying apt then a tarball fallback"
-  if ! command -v git >/dev/null 2>&1; then
-    apt-get update -y >/dev/null 2>&1 && apt-get install -y --no-install-recommends git ca-certificates >/dev/null 2>&1 || true
-  fi
-  if command -v git >/dev/null 2>&1 && fetch_via_git; then
-    ok "Repo ready at $REPO_DIR"
-    return 0
-  fi
-  fetch_via_tarball
-  ok "Repo ready at $REPO_DIR (tarball)"
+  [ -e "$STAGE_DIR/service/app/main.py" ] \
+    || { rm -rf "$STAGE_DIR"; die "The download is incomplete. Nothing was changed."; }
+  rm -rf "$REPO_DIR.old"
+  if [ -e "$REPO_DIR" ]; then mv -f "$REPO_DIR" "$REPO_DIR.old"; fi
+  mv -f "$STAGE_DIR" "$REPO_DIR"
+  rm -rf "$REPO_DIR.old"
+  ok "GlanceCam is in $REPO_DIR"
 }
 
 # ==============================================================================
@@ -542,7 +581,7 @@ install_kiosk() {
   systemctl enable --now seatd 2>/dev/null || warn "seatd enable/start failed"
 
   mkdir -p /etc/glancecam
-  printf '%s\n' "$GLANCECAM_ROTATION" > /etc/glancecam/kiosk-rotation
+  printf '%s\n' "$GLANCECAM_ROTATION" > "$ROTATION_FILE"
 
   mkdir -p /opt/glancecam/bin
   cp -f "$REPO_DIR/scripts/pi/apply-rotation" /opt/glancecam/bin/apply-rotation
@@ -765,7 +804,7 @@ configure_touch() {
   # Match the panel by its touchscreen udev property rather than a device-name
   # glob: USB HID and ADS7846 panels report different names, but both carry
   # ID_INPUT_TOUCHSCREEN once enumerated, so one rule covers every panel.
-  cat > /etc/udev/rules.d/99-glancecam-touch.rules <<EOF
+  cat > "$TOUCH_RULES" <<EOF
 # GlanceCam touchscreen calibration. libinput reads the affine transform from
 # the LIBINPUT_CALIBRATION_MATRIX udev property; the six floats a b c d e f map
 # touch coordinates onto the (possibly rotated) screen. The matrix follows
@@ -921,6 +960,18 @@ install_streamdeck() {
   ok "Stream Deck controller installed"
 }
 
+# The launcher lists what DDT's install records name. An install that DDT did
+# not send writes its own; DDT replaces it when it installs GlanceCam later.
+register_with_launcher() {
+  mkdir -p "$DDT_TOOLS/glancecam"
+  cp -f "$REPO_DIR/service/app/static/icon.svg" "$DDT_TOOLS/glancecam/.ddt-icon.svg"
+  [ -e "$DDT_RECORDS/glancecam.json" ] && return 0
+  cat > "$DDT_RECORDS/glancecam.json" <<EOF
+{"tool": "glancecam", "kind": "pi", "home": false, "title": "GlanceCam", "description": "Live view of the network's cameras, and camera setup", "port": 9292, "health": "/health", "installed": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+EOF
+  chmod 644 "$DDT_RECORDS/glancecam.json"
+}
+
 install_native_mode() {
   ensure_native_deps
   fetch_repo
@@ -929,13 +980,15 @@ install_native_mode() {
   install_app_tree
   install_core_units
   # mDNS name is Pi-only (the appliance identity); a plain server keeps its own.
-  if [ "$IS_PI" = true ]; then
+  if [ "$IS_PI" = true ] && [ "$GLANCECAM_HOSTNAME" != "keep" ]; then
     configure_mdns_hostname || warn "mDNS hostname setup did not complete"
   fi
   if [ "$ENABLE_KIOSK" = "true" ]; then
     install_kiosk
     # Touch calibration only makes sense with the kiosk on the display.
     configure_touch || warn "touch calibration did not complete"
+  elif [ "$HAS_LAUNCHER" = true ]; then
+    register_with_launcher || warn "GlanceCam is not listed in the DDT launcher"
   else
     say "Kiosk not enabled; GlanceCam is reachable over the LAN at http://<this-host>:9292"
   fi

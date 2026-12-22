@@ -1,0 +1,26 @@
+{% extends "shell.html" %}
+{% block title %}Service Log - {{ app_name }}{% endblock %}
+{% block crumb %}Service / Service Log{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Service Log</h1>
+    <p class="hint">What was done to which camera, to hand over after a visit. It holds no passwords.</p>
+  </div>
+  <div class="actions">
+    <a class="btn" id="export" href="/api/service/log.csv" download="service-log.csv">Export CSV</a>
+    <button class="btn" type="button" id="print">Print</button>
+  </div>
+</div>
+<div class="stack">
+  <div class="row-form no-print"><label>Filter <input id="filter" autocomplete="off" placeholder="Name, address, profile or serial number"></label></div>
+  <div class="table-wrap" id="log" hidden>
+    <table class="table">
+      <thead><tr><th>Time</th><th>Action</th><th>Camera</th><th>Address</th><th>Result</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div class="empty" id="no-log" hidden>No entries.</div>
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/service-log.js?v={{ app_version }}"></script>{% endblock %}

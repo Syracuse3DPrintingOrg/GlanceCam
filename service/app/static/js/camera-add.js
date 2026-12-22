@@ -2,7 +2,7 @@
 // Assistant) end in the same table: each picture with a name and what to use it
 // as, a new camera or the replacement for a saved one.
 (function () {
-  const { api, problem, h, show, busy, login } = GC;
+  const { api, problem, h, show, busy, login, badge } = GC;
   const page = document.getElementById('add-page');
   const replaceId = page.dataset.replace;
   const $ = (id) => document.getElementById(id);
@@ -107,31 +107,15 @@
     const connect = $('connect-form');
     const status = $('search-status');
     let hint = '';
+    let known = '';  // the service log entry whose login fits this camera
     let connectedLogin = {};
     let lastJob = '';
 
     api('GET', '/api/discovery/scan/default').then((r) => {
       if (!r.ok || !r.data) return;
       if (!search.elements.cidr.value) search.elements.cidr.value = r.data.dockerish ? '' : r.data.cidr;
-      if (r.data.dockerish) status.textContent = 'Enter your home network\'s range, for example 192.168.1.0/24.';
+      if (r.data.dockerish) status.textContent = 'Enter your network\'s range, for example 192.168.1.0/24.';
     });
-
-    async function poll(job) {
-      let misses = 0;
-      for (;;) {
-        const r = await api('GET', `/api/discovery/scan/${job}`);
-        if (r.status === 0 && ++misses < 5) { await wait(1500); continue; }
-        if (!r.ok) throw new Error(problem(r, 'The search stopped. Search again.'));
-        misses = 0;
-        if (r.data.status === 'error') throw new Error(r.data.error || 'The search failed.');
-        if (r.data.status === 'done') return r.data.results;
-        const p = r.data.progress;
-        status.textContent = p && p.total
-          ? `Checked ${p.done} of ${p.total} addresses.` : 'Searching.';
-        await wait(700);
-      }
-    }
-    const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
     search.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -143,7 +127,10 @@
           const started = await api('POST', '/api/discovery/scan', { cidr: search.elements.cidr.value });
           if (!started.ok) throw new Error(problem(started, 'The search did not start.'));
           lastJob = started.data.job_id;
-          const found = await poll(lastJob);
+          const found = await GC.follow(`/api/discovery/scan/${lastJob}`, (job) => {
+            const p = job.progress;
+            if (p && p.total) status.textContent = `Checked ${p.done} of ${p.total} addresses.`;
+          });
           status.textContent = `Checked ${found.scanned} addresses.`;
           list(found.cameras);
         } catch (err) {
@@ -153,7 +140,6 @@
       });
     });
 
-    const badge = (kind, text) => h('span', { class: `badge${kind ? ` badge-${kind}` : ''}` }, text);
     const names = (cams) => cams.map((c) => c.name).join(', ');
 
     function deviceRow(d) {
@@ -163,7 +149,12 @@
         class: `btn btn-sm${primary ? '' : ' btn-ghost'}`, type: 'button', onclick: () => pick(d, title),
       }, label);
       let state; let note = ''; const actions = [];
-      if (d.moved.length) {
+      if (d.kind === 'outside') {
+        state = badge('warning', 'Not reachable');
+        note = `Set to an address outside this network.${d.sharing > 1 ? ` ${d.sharing} cameras have this address.` : ''}`
+          + ' Plug it into the camera port to set it up.';
+        actions.push(h('a', { class: 'btn btn-sm', href: '/camera-port' }, 'Camera Port'));
+      } else if (d.moved.length) {
         state = badge('warning', 'Moved');
         note = `${names(d.moved)} was at another address.`;
         d.moved.forEach((cam) => actions.push(h('button', {
@@ -173,6 +164,17 @@
         state = badge('success', 'Saved');
         note = names(d.cameras);
         actions.push(choose('Set Up Again'));
+      } else if (d.state === 'new') {
+        state = badge('warning', 'No password');
+        note = d.sharing > 1 ? `${d.sharing} cameras have this address. Connect one at a time.`
+          : 'This camera is new and waits for its first password.';
+        actions.push(h('a', { class: 'btn btn-sm', href: `/commissioning?host=${d.ip}` }, 'Commission'));
+      } else if (d.commissioned) {
+        state = badge('success', 'Commissioned');
+        note = d.commissioned.name || 'Set up here before. Its login is known.';
+        actions.push(h('button', { class: 'btn btn-sm', type: 'button', onclick: () => {
+          pick(d, d.commissioned.name || title); known = d.commissioned.id; connect.requestSubmit();
+        } }, 'Add'));
       } else if (d.kind === 'nostream') {
         state = badge('', 'No stream');
         note = 'This camera offers no stream on the network. Turn on RTSP or ONVIF in its own app if it has them.';
@@ -190,7 +192,7 @@
     }
 
     function list(devices) {
-      const order = { camera: 0, possible: 1, nostream: 2 };
+      const order = { camera: 0, possible: 1, nostream: 2, outside: 3 };
       const sorted = [...devices].sort((a, b) => order[a.kind] - order[b.kind]);
       $('results').querySelector('tbody').replaceChildren(...sorted.map(deviceRow));
       $('results').hidden = !sorted.length;
@@ -210,6 +212,7 @@
 
     function pick(device, title) {
       hint = device.brand || device.brand_hint || '';
+      known = '';
       connect.elements.host.value = device.ip;
       connect.dataset.host = device.ip;
       $('setup-title').textContent = title;
@@ -227,8 +230,8 @@
         show($('connect-error'), '');
         $('channels').hidden = true;
         const host = connect.elements.host.value.trim();
-        if (host !== connect.dataset.host) hint = '';
-        connectedLogin = login(connect);
+        if (host !== connect.dataset.host) { hint = ''; known = ''; }
+        connectedLogin = known ? { log_id: known } : login(connect);
         const r = await api('POST', '/api/discovery/identify', { host, hint, ...connectedLogin });
         if (!r.ok || !r.data.ok) {
           show($('connect-error'), problem(r, 'The camera could not be read.'));

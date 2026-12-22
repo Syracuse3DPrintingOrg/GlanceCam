@@ -14,6 +14,7 @@ from ..services import cameras as store
 from ..services import credentials
 from ..services import go2rtc
 from ..services import netguard
+from ..services.commission import known
 from ..services.discovery import neighbors, rtsp, search
 from ..services.discovery.identify import clean_host
 
@@ -64,7 +65,10 @@ def _apply_credential(data: dict) -> dict:
     stripped here and never persisted.
     """
     cred_id = data.pop("credential_id", None)
-    resolved = credentials.resolve(cred_id or "")
+    log_id = data.pop("log_id", None)
+    resolved = known.login_for(log_id, data.get("main_url") or data.get("snapshot_url"))
+    if resolved is None:
+        resolved = credentials.resolve(cred_id or "")
     if resolved is not None:
         user, pw = resolved
         if not data.get("username"):
@@ -115,7 +119,8 @@ async def list_urls():
 
 @router.post("")
 async def create(request: Request):
-    data = _apply_credential(await _payload(request))
+    data = await _payload(request)
+    data = await anyio.to_thread.run_sync(lambda: _apply_credential(data))
     try:
         cam = store.add(data)
     except store.CameraError as exc:
@@ -125,7 +130,8 @@ async def create(request: Request):
 
 @router.patch("/{camera_id}")
 async def edit(camera_id: str, request: Request):
-    data = _apply_credential(await _payload(request))
+    data = await _payload(request)
+    data = await anyio.to_thread.run_sync(lambda: _apply_credential(data))
     try:
         cam = store.update(camera_id, data)
     except store.CameraError as exc:
@@ -139,7 +145,8 @@ async def edit(camera_id: str, request: Request):
 async def replace(camera_id: str, request: Request):
     """Put a new device in this camera's place, keeping its name, position and
     layout tiles."""
-    data = _apply_credential(await _payload(request))
+    data = await _payload(request)
+    data = await anyio.to_thread.run_sync(lambda: _apply_credential(data))
     try:
         cam = store.replace(camera_id, data)
     except store.CameraError as exc:

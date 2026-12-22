@@ -7,6 +7,66 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- **Commissioning.** Gives one or several new cameras everything they need in one
+  run: a first or new administrator password, a view-only account, the clock and
+  time zone, RTSP and ONVIF switched on, cloud access, UPnP, Telnet and SSH
+  switched off, a name and an address. Each step is reported as it happens. A
+  profile keeps these settings for a site, so the next camera takes one press.
+  Hikvision, Dahua (with Amcrest and Lorex), Axis and Reolink cameras are set up
+  through their own interfaces, and others over ONVIF.
+- **Camera Port.** Plug a camera straight into the Raspberry Pi, into the built-in
+  Ethernet port or a USB adapter, and GlanceCam finds it whatever address it has.
+  The port is kept apart from your network while it is in use, gives an address to
+  cameras that ask for one, and goes back to normal afterwards, or by itself after
+  half an hour. A port that turns out to be on a network is given back at once.
+  The camera's own web page can be opened from your phone or computer.
+- **Diagnostics.** Checks a camera's network path, cable, clock, login, streams and
+  open service ports, and says what to do about each. Streams are played for a few
+  seconds and measured: size, frame rate, bitrate, time between full pictures and
+  lost packets. The report can be copied or printed, and the camera restarted.
+- **Networks.** A list of the network ranges a search covers, each with a name and a
+  switch. Find Networks looks for others behind your router, such as a camera VLAN.
+- **Factory logins of 40 makers**, with what first use asks for, the factory address
+  and how to reset. Commissioning tries them for you, at most three times per
+  camera, because cameras lock their account after a few more. You can add the
+  login your supplier sets.
+- **Service Log.** What was done to which camera, with serial number, firmware, MAC
+  address and address. Export it as a spreadsheet file or print it. It holds no
+  passwords.
+- **The search finds cameras outside your network.** New Hikvision and Dahua cameras
+  still at their factory address are listed, with whether they have a password yet
+  and whether several share one address.
+- **Commissioned cameras are recognised.** A camera set up on the camera port and
+  installed later is found by the search and added with its login already known.
+
+### Changed
+
+- **Saved Logins moved from Configuration to Logins.**
+- **A search can cover 32 networks at once**, up from four.
+
+### Fixed
+
+- **Reolink cameras with ONVIF switched off can be set up.** Connect used to end with
+  an error for them.
+- **Live View stays black in every finish.** With some finishes in light mode its
+  empty page was white with white words.
+- **One on-screen keyboard on a device with the DDT launcher**, which brings its own.
+
+### Security
+
+- **Other websites cannot send requests to GlanceCam.** A web page opened on your
+  network could make a browser change cameras or settings. Such requests are refused
+  now. Programs such as Home Assistant are not affected.
+- **The service tools answer only to local names and addresses.** If you reach
+  GlanceCam by a public name through a proxy, set `GLANCECAM_HOSTS` to that name to
+  use them there.
+- **The settings password covers the list of saved logins.**
+- **Changing the settings password signs everyone else out.**
+
 ## [0.3.1] - 2026-12-22
 
 ### Fixed

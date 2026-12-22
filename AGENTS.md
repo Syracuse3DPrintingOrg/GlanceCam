@@ -14,8 +14,8 @@ here, not there.
 
 ## What This Is
 
-GlanceCam is a minimalist, LAN-only IP camera viewer for quick glances. No
-NVR, no recording, no cloud. A FastAPI service (port 9292) owns the stream
+GlanceCam is a LAN-only IP camera viewer for quick glances, and a field service
+tool for commissioning and diagnosing cameras. No NVR, no recording, no cloud. A FastAPI service (port 9292) owns the stream
 table of a bundled **go2rtc** engine (RTSP/ONVIF/HTTP in, WebRTC/MSE/MJPEG
 out) and serves one grid to any LAN browser and to an optional Raspberry Pi
 kiosk. The app never transcodes; go2rtc remuxes only.
@@ -77,10 +77,23 @@ commit messages, and UI copy.
   `identify.py` turns an address and a login into channels (ONVIF, Reolink,
   then common RTSP paths through `rtsp.py`). `camera_makers.json` is written by
   `scripts/camera-makers.py`.
+- `service/app/services/commission/`: `run.py` applies a profile to one camera in
+  steps; `signin.py` gets in (first password, factory login or a given one) through
+  a driver per maker (`hikvision`, `dahua`, `axis`, `reolink`, else `onvif`), all
+  with the methods of `base.Driver`; `assess.py` reads what a camera says without a
+  login; `factory.py` and `camera_defaults.json` are the makers' factory logins.
+- `service/app/services/diagnostics/`: `checks.py` asks the questions and holds the
+  pure `judge_*` functions, `stream.py` plays and measures RTSP, `reach.py` pings.
+- `service/app/services/`: `networks.py` (ranges a search covers), `servicelog.py`,
+  `cameraport.py` (client of the root helper), `relay.py` (a camera's web page,
+  passed through to one browser).
+- `scripts/pi/camera-port`: the root helper, one stdlib file. See Camera Port below.
+- `service/app/requestguard.py`: which requests may change something.
 - `service/app/routers/`: `ui.py`, `cameras.py`, `settings.py`, `system.py`,
-  `discovery.py`.
-- Storage is JSON files under `data/` (`settings.json`, `cameras.json`),
-  written atomically. No database.
+  `discovery.py`, `service.py` (all the service tools).
+- Storage is JSON files under `data/` (`settings.json`, `cameras.json`,
+  `credentials.json`, `networks.json`, `profiles.json`, `factory_logins.json`,
+  `service_log.json`), written atomically. No database.
 - Camera credentials never leave the server. API responses replace them with
   a `"__set__"` sentinel; an update carrying the sentinel keeps the stored
   value. Credentials are embedded in the RTSP URL handed to go2rtc only
@@ -99,6 +112,22 @@ commit messages, and UI copy.
 
 - Never try a rejected camera login a second time or on a second protocol:
   cameras lock the account after a few. `identify.py` stops at the first refusal.
+  The one exception is factory logins, and only when a person asks for them:
+  `signin.py` tries those confirmed by the maker's own documents, counted by
+  `factory.allow` (three per camera in half an hour), stops at the first sign of a
+  lock, and tries none on a camera that says it was set up before.
+- A search never logs in to anything.
+- `commission/run.py` keeps its order for a reason: the clock first (logins carry the
+  time), the password early, the address last. If the password step fails, the address
+  is left alone. A new driver method raises `NotOffered`, `SetupError` or
+  `LoginRefused`; only the last ends a run.
+- Job results, the service log and its CSV hold no password. Tests check that; keep it
+  so for a new field.
+- The makers' requests follow their documents, and `tests/fake_cameras.py` stands in
+  for the cameras. Fix the stand-in first when a real camera turns out to differ.
+- `sec-fetch` and `Origin` checks cover every changing `/api` request, and the service
+  tools also want a local name (`requestguard.py`). Put a new service route under a
+  prefix in `main._SERVICE_PATHS`.
 - `mac` and `rev` on a camera are the server's own and are never read from a
   request. `mac` proves a camera at a new address is the same device before its
   login goes there; `rev` tells an open Live View to reload the tile.
@@ -109,6 +138,19 @@ commit messages, and UI copy.
   launcher from `/etc/ddt/*.json` and then leaves the screen, touch, hostname
   and deck alone. In the launcher's frame (`kiosk.js`, `device-screen`) Live
   View keeps its setup button.
+
+### Camera Port
+
+- The helper moves the port into a network namespace held by one process. When that
+  process ends the kernel gives the port back. Never write network configuration to
+  disk, and never hand out addresses before asking whether something else does.
+- The app reaches the camera at a stand-in address in `198.18.92.0/24`, tied to its MAC.
+  Pages and the log show the camera's own address (`cameraport.shown_address`), never
+  the stand-in.
+- It is installed to `/usr/local/lib/glancecam`, owned by root, before the app's folder
+  is given to the `glancecam` account. Root must never run a file from that folder.
+- `tests/system/camera-port.sh` runs it against a pretend camera in a throwaway
+  container (the command is at its top). Run it after any change to the helper.
 
 - The `/go2rtc/*` reverse proxy route is the only origin the LAN browser
   talks to for streams, so a single port faces the LAN and the optional
@@ -125,7 +167,11 @@ commit messages, and UI copy.
 - SSRF guard: an arbitrary test URL fails CLOSED (an unresolvable or internal
   host is refused); a saved camera fails OPEN (a momentary DNS hiccup does not
   turn a real camera into a blocked one). Always `verify=True` unless the user
-  explicitly toggles a per-camera `allow_self_signed`.
+  explicitly toggles a per-camera `allow_self_signed`, or the commissioning profile's
+  own switch. `commission/assess.py` checks no certificate because it sends no login.
+- Sign-ins are read and made with `templating.signed_in` and `sign_in`, never from the
+  session directly: `end_sign_ins` voids them after a camera's page was passed through
+  (it saw the cookie) and when the password changes.
 - Kiosk behaviors (auto-fullscreen, cursor hide, no settings gear) apply only
   when the browser is on loopback AND the server reports `is_pi`.
 

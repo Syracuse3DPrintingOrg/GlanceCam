@@ -1,0 +1,14 @@
+[Unit]
+Description=GlanceCam camera port requests
+
+[Socket]
+# Only GlanceCam's own account (and root) may ask. The helper checks the
+# caller's account again.
+ListenStream=/run/glancecam-camera-port.sock
+SocketUser=root
+SocketGroup=glancecam
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

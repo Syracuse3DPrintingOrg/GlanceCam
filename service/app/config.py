@@ -25,7 +25,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Single source of truth for the app version (shown in the UI and reported by
 # /health and /api/system). Bump on each release.
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.4.0"
 
 # Display name. The internal identifier stays "glancecam" everywhere else.
 APP_NAME = "GlanceCam"
@@ -91,6 +91,8 @@ class Settings(BaseSettings):
 
     # Signs the session cookie. Auto-generated and persisted on first run.
     secret_key: str = ""
+    # What a sign-in is good for: changing it ends every one (templating.py).
+    session_epoch: str = ""
 
     def is_pi_effective(self) -> bool:
         """The kiosk gate: the stored flag OR real Pi hardware."""
@@ -200,6 +202,7 @@ _SAVEABLE = [
     "ha_base_url",
     "ha_token",
     "secret_key",
+    "session_epoch",
 ]
 
 

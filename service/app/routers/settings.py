@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from ..config import settings
 from ..passwords import looks_hashed, verify_secret
-from ..templating import base_context, is_setup_page, templates
+from ..templating import base_context, end_sign_ins, is_setup_page, sign_in, templates
 
 router = APIRouter(tags=["settings"])
 
@@ -119,9 +119,10 @@ async def save_settings(request: Request):
         return JSONResponse({"detail": problem}, status_code=400)
 
     settings.save(data)
-    if data.get("settings_password"):
-        # Whoever sets the password stays signed in with it.
-        request.session["settings_auth"] = True
+    if "settings_password" in data:
+        # Whoever changes the password stays signed in, and nobody else does.
+        end_sign_ins()
+        sign_in(request)
     return {"ok": True}
 
 
@@ -135,10 +136,10 @@ async def login(request: Request):
     password = str(payload.get("password", "")) if isinstance(payload, dict) else ""
     if not settings.settings_password:
         # No password configured: nothing to log into. Treat as already open.
-        request.session["settings_auth"] = True
+        sign_in(request)
         return {"ok": True}
     if verify_secret(password, settings.settings_password):
-        request.session["settings_auth"] = True
+        sign_in(request)
         return {"ok": True}
     return JSONResponse({"ok": False, "detail": "That password did not match."},
                         status_code=401)

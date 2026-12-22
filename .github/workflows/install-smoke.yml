@@ -12,6 +12,7 @@ on:
       - install.sh
       - scripts/pi/**
       - deploy/**
+      - tests/system/**
       - .github/workflows/install-smoke.yml
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - install.sh
       - scripts/pi/**
       - deploy/**
+      - tests/system/**
       - .github/workflows/install-smoke.yml
   workflow_dispatch:
 
@@ -44,6 +46,8 @@ jobs:
           # from there and never from a branch on GitHub.
           echo "==> Running install.sh (native mode, services and kiosk skipped)"
           export DEBIAN_FRONTEND=noninteractive
+          # For checking the units; it does not run here.
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd >/dev/null
           export FORCE_PI=1
           export FORCE_DISPLAY=0
           export GLANCECAM_SKIP_SERVICES=1
@@ -71,6 +75,15 @@ jobs:
               exit 1
             fi
           done
+          echo "==> Verifying the root helper is out of the app account's reach"
+          helper=/usr/local/lib/glancecam/camera-port
+          test "$(stat -c '%U %a' "$helper")" = "root 755"
+          test "$(stat -c '%U %a' "$(dirname "$helper")")" = "root 755"
+          cmp "$helper" /repo/scripts/pi/camera-port
+          grep -q "$helper" /etc/systemd/system/glancecam-camera-port.service
+          systemd-analyze verify /etc/systemd/system/glancecam-camera-port.* 2>&1 | tee /tmp/verify
+          ! grep -E "Unknown|Failed to parse|not executable" /tmp/verify
+
           # The kiosk unit is skipped by GLANCECAM_KIOSK=false and must not exist.
           test ! -f /etc/systemd/system/glancecam-kiosk.service
 
@@ -109,6 +122,15 @@ jobs:
           echo "==> All smoke checks passed"
           SMOKE
           chmod +x /tmp/install-smoke.sh
+
+      - name: Run the camera port helper against a pretend camera
+        run: |
+          docker run --rm \
+            --cap-add NET_ADMIN --cap-add SYS_ADMIN --cap-add NET_RAW \
+            --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+            -v "$PWD":/repo:ro \
+            debian:trixie \
+            bash /repo/tests/system/camera-port.sh
 
       - name: Run install.sh in a Debian trixie container
         run: |

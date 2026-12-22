@@ -1,0 +1,69 @@
+{% extends "shell.html" %}
+{% block title %}Commissioning - {{ app_name }}{% endblock %}
+{% block crumb %}Service / Commissioning{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Commissioning</h1>
+    <p class="hint">Gives new cameras their password, clock, accounts and address, and turns off what they do not need.</p>
+    {% if phone_address %}<p class="hint">Also available from a phone or computer on this network: <span class="mono">{{ phone_address }}/commissioning</span></p>{% endif %}
+  </div>
+</div>
+<nav class="tabs" aria-label="Commissioning">
+  <a href="/commissioning" aria-current="page">Cameras</a><a href="/profiles">Profiles</a>
+</nav>
+{% if not profiles %}
+<div class="empty">No profiles. A profile holds what every camera on a job gets: its login, clock and address.<br><a class="btn btn-primary" href="/profiles">New Profile</a></div>
+{% else %}
+{% if not settings_password_set and not device_screen %}<div class="alert alert-warning no-print">Anyone on this network can open these pages. <a href="/settings">Set a settings password</a> before you use them on somebody else's network.</div>{% endif %}
+<form class="stack spaced" id="commission-form">
+  <section class="card">
+    <h2>Cameras</h2>
+    <div class="row-form">
+      <button class="btn" type="button" id="search">Search Network</button>
+      <label>Address <input id="one-host" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="192.168.1.64"></label>
+      <button class="btn" type="button" id="add-one">Add Address</button>
+    </div>
+    <p class="hint" id="search-status" role="status"></p>
+    <div class="table-wrap" id="pick" hidden>
+      <table class="table" id="pick-table">
+        <thead><tr><th><span class="sr-only">Commission</span></th><th>Address</th><th>Device</th><th>State</th><th>Name</th><th data-new-address hidden>New address</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="empty" id="nothing">No cameras listed. Search the network, enter an address, or plug a camera into the <a href="/camera-port">camera port</a>.</div>
+  </section>
+  <section class="card">
+    <h2>Settings</h2>
+    <div class="fields">
+      <label>Profile
+        <select name="profile_id">{% for p in profiles %}<option value="{{ p.id }}" data-addressing="{{ p.addressing }}">{{ p.name }}</option>{% endfor %}</select>
+      </label>
+      <label>Current login
+        <select name="login">
+          <option value="factory">Factory login</option>
+          {% for l in logins %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}
+          <option value="typed">Other</option>
+        </select>
+        <span class="hint">For cameras that have a password. Factory logins come from the <a href="/logins">reference</a> and are tried three times at most, because cameras lock their account after a few more.</span>
+      </label>
+      <div class="pair" id="typed" hidden>
+        <label>Username <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" value="admin"></label>
+        <label>Password <input type="password" name="password" autocomplete="new-password"></label>
+      </div>
+      <div class="alert alert-danger" id="commission-error" role="alert" hidden></div>
+      <div class="form-actions"><button class="btn btn-primary" type="submit" id="go">Commission</button></div>
+    </div>
+  </section>
+</form>
+<section class="card spaced" id="progress" hidden>
+  <h2 id="progress-title">Progress</h2>
+  <div id="runs"></div>
+  <div class="form-actions spaced" id="after" hidden>
+    <a class="btn" href="/service-log">Service Log</a>
+    <a class="btn" href="/">Live View</a>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/commissioning.js?v={{ app_version }}"></script>{% endblock %}

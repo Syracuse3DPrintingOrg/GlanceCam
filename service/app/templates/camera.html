@@ -8,6 +8,7 @@
     <p class="hint">{{ cam.model or 'Camera' }}{% if cam.host %} at <span class="mono">{{ cam.host }}</span>{% endif %}</p>
   </div>
   <div class="actions">
+    {% if cam.source != 'homeassistant' %}<a class="btn" href="/diagnostics?camera={{ cam.id }}">Diagnose</a>{% endif %}
     <a class="btn" href="/cameras/add?replace={{ cam.id }}">Replace</a>
     <details class="confirm"><summary class="btn btn-ghost">Remove</summary><button class="btn btn-danger" type="button" id="remove-camera">Remove Camera</button></details>
   </div>

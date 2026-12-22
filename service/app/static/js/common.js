@@ -98,8 +98,38 @@ window.GC = (function () {
     try { localStorage.setItem('gc-layout-changed', String(Date.now())); } catch (e) { /* private mode */ }
   }
 
+  const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+  // Follow a job until it ends. each(job) sees every state on the way. A few
+  // missed answers are forgiven: Wi-Fi in a plant room is what it is.
+  async function follow(path, each, every) {
+    let misses = 0;
+    for (;;) {
+      const r = await api('GET', path);
+      if (r.status === 0 && ++misses < 6) { await wait(1500); continue; }
+      if (!r.ok) throw new Error(problem(r, 'The job stopped. Run it again.'));
+      misses = 0;
+      if (each) each(r.data);
+      if (r.data.status === 'error') throw new Error(r.data.error || 'The job failed.');
+      if (r.data.status === 'done') return r.data.results;
+      await wait(every || 700);
+    }
+  }
+
+  const badge = (kind, text) => h('span', { class: `badge${kind ? ` badge-${kind}` : ''}` }, text);
+
+  // A remove button that asks first, as details.confirm does everywhere.
+  const confirmRemove = (label, run) => h('details', { class: 'confirm' },
+    h('summary', { class: 'btn btn-sm btn-ghost' }, 'Remove'),
+    h('button', { class: 'btn btn-sm btn-danger', type: 'button', onclick: run }, label));
+
+  const when = (iso) => {
+    const at = new Date(iso);
+    return Number.isNaN(at.getTime()) ? '' : at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  };
+
   const out = document.getElementById('sign-out');
   if (out) out.addEventListener('click', async () => { await api('POST', '/api/logout'); location.href = '/'; });
 
-  return { api, problem, h, toast, show, busy, login, watchShot, gridChanged };
+  return { api, problem, h, toast, show, busy, login, watchShot, gridChanged, wait, follow, badge, confirmRemove, when };
 })();

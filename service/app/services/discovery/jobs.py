@@ -1,10 +1,11 @@
-"""A tiny in-process job registry for long-running discovery scans.
+"""A tiny in-process job registry for work a page waits for.
 
-A LAN sweep can take a few seconds, longer than a browser wants to hold a
-request open, so the scan runs in a background thread and the UI polls for its
-state. Only one scan runs at a time (a second ``start`` while one is running
-raises ``JobBusy`` so the router can answer 409): a home LAN sweep is cheap but
-concurrent sweeps would just fight for the same sockets. Finished jobs linger
+A network search, a commissioning run or a diagnosis takes longer than a
+browser wants to hold a request open, so it runs in a background thread and the
+UI polls for its state. One job of each kind runs at a time (a second ``start``
+while one is running raises ``JobBusy`` so the router can answer 409): two
+searches would fight for the same sockets, and two commissioning runs could log
+in to the same camera at once. Finished jobs linger
 briefly so a poll right after completion still sees the result, then expire.
 
 The registry is a plain module-level dict guarded by a lock, so it is pure and
@@ -27,13 +28,19 @@ _LOCK = threading.Lock()
 
 
 class JobBusy(Exception):
-    """Raised by ``start`` when a scan is already running (router answers 409)."""
+    """Raised by ``start`` when that kind of job is running (router answers 409)."""
 
 
-# A scan function is called with one argument: a progress reporter it may call as
-# ``report(done, total)`` to update the job. It returns the results (any
-# JSON-serialisable value) or raises.
-ScanFn = Callable[[Callable[[int, int], None]], Any]
+# A job function is called with one argument: a progress reporter it may call as
+# ``report(done, total)``, with ``partial=`` for results so far, to update the
+# job. It returns the results (any JSON-serialisable value) or raises.
+ScanFn = Callable[[Callable[..., None]], Any]
+
+_BUSY = {
+    "search": "A search is already running. Wait for it to finish.",
+    "commission": "A commissioning run is in progress. Wait for it to finish.",
+    "diagnose": "A diagnosis is already running. Wait for it to finish.",
+}
 
 
 def _expire_locked() -> None:
@@ -46,23 +53,25 @@ def _expire_locked() -> None:
         _JOBS.pop(jid, None)
 
 
-def _running_locked() -> bool:
-    return any(j["status"] == "running" for j in _JOBS.values())
+def _running_locked(kind: str) -> bool:
+    return any(j["status"] == "running" and j["kind"] == kind for j in _JOBS.values())
 
 
-def start(fn: ScanFn) -> str:
+def start(fn: ScanFn, kind: str = "search") -> str:
     """Run ``fn`` in a background thread and return its job id.
 
-    Raises ``JobBusy`` if another job is still running. ``fn`` receives a
-    ``report(done, total)`` callback it may call to publish progress.
+    Raises ``JobBusy`` if another job of this ``kind`` is still running. ``fn``
+    receives a ``report(done, total, partial=None)`` callback it may call to
+    publish progress and the results so far.
     """
     with _LOCK:
         _expire_locked()
-        if _running_locked():
-            raise JobBusy("A scan is already running. Wait for it to finish.")
+        if _running_locked(kind):
+            raise JobBusy(_BUSY.get(kind, "That is already running."))
         jid = uuid.uuid4().hex[:12]
         job = {
             "id": jid,
+            "kind": kind,
             "status": "running",
             "progress": None,
             "results": None,
@@ -72,9 +81,11 @@ def start(fn: ScanFn) -> str:
         }
         _JOBS[jid] = job
 
-    def _report(done: int, total: int) -> None:
+    def _report(done: int, total: int, partial: Any = None) -> None:
         with _LOCK:
             job["progress"] = {"done": int(done), "total": int(total)}
+            if partial is not None:
+                job["results"] = partial
 
     def _run() -> None:
         try:
@@ -93,11 +104,19 @@ def start(fn: ScanFn) -> str:
     return jid
 
 
-def get(job_id: str) -> Optional[dict]:
-    """A copy of the job's state, or None if the id is unknown/expired."""
+def get(job_id: str, kind: str = "") -> Optional[dict]:
+    """A copy of the job's state, or None if the id is unknown/expired, or is
+    not a job of ``kind`` when one is given."""
     with _LOCK:
         job = _JOBS.get(job_id)
-        return dict(job) if job else None
+        return dict(job) if job and kind in ("", job["kind"]) else None
+
+
+def running(kind: str) -> str:
+    """The id of the job of this kind that is running, or ""."""
+    with _LOCK:
+        return next((j["id"] for j in _JOBS.values()
+                     if j["kind"] == kind and j["status"] == "running"), "")
 
 
 def public(job: Optional[dict]) -> Optional[dict]:

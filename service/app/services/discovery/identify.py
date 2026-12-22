@@ -29,11 +29,11 @@ def clean_host(text: str) -> str:
     return host if len(host) <= 253 else ""
 
 
-def _channel(source: str, **fields) -> dict:
+def _channel(source: str, /, **fields) -> dict:
     base = {"source": source, "name": "", "main_url": None, "sub_url": None,
             "snapshot_url": None, "main_resolution": None, "sub_resolution": None,
             "main_codec": None, "sub_codec": None}
-    return {**base, **{k: v for k, v in fields.items() if k in base}}
+    return {**base, **{k: v for k, v in fields.items() if k in base}, "source": source}
 
 
 def _fail(error: str, auth: bool = False) -> dict:

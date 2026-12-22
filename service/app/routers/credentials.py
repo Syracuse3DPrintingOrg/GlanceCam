@@ -1,8 +1,7 @@
 """Saved credential-set API. Passwords never come back in a response.
 
-Reads (``GET``) are open: a listing only ever carries the masked sentinel, no
-real password. Mutations (``POST``/``DELETE``) are gated by the settings-auth
-middleware in main.py like every other ``/api/*`` write.
+A listing only ever carries the masked sentinel, no real password. Reads and
+writes are both behind the settings password (main.py): the list names accounts.
 """
 from __future__ import annotations
 
@@ -10,6 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from ..services import credentials as store
+from ..services.commission import profiles
 
 router = APIRouter(prefix="/api/credentials", tags=["credentials"])
 
@@ -40,6 +40,10 @@ async def create(request: Request):
 
 @router.delete("/{cred_id}")
 async def delete(cred_id: str):
+    profile = profiles.uses(cred_id)
+    if profile:
+        return JSONResponse({"detail": f"The commissioning profile {profile} uses this login. "
+                                       "Change or remove the profile first."}, status_code=409)
     if not store.remove(cred_id):
         return JSONResponse({"detail": "No such credential set."}, status_code=404)
     return {"ok": True}

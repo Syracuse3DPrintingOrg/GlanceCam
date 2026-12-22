@@ -22,9 +22,11 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.websockets import WebSocketDisconnect
 
 from .config import APP_VERSION, settings
+from .services.relay import relay
 from .statefile import tighten_data_files
-from .templating import is_setup_page
-from .routers import (cameras, credentials, discovery, events, layouts,
+from . import requestguard
+from .templating import end_sign_ins, is_setup_page, signed_in
+from .routers import (cameras, credentials, discovery, events, layouts, service,
                       settings as settings_router, system, ui)
 
 _log = logging.getLogger("glancecam.main")
@@ -56,7 +58,10 @@ async def _lifespan(app: FastAPI):
 
     asyncio.create_task(_sync())
     yield
+    await relay.close()
 
+
+relay.after = end_sign_ins
 
 app = FastAPI(title="GlanceCam", version=APP_VERSION, lifespan=_lifespan)
 
@@ -70,15 +75,20 @@ _STATIC_DIR = Path(__file__).resolve().parent / "static"
 # stream proxy, and static assets stay open (the device is never locked, only
 # its settings).
 _LOGIN_EXEMPT = {"/api/login", "/api/logout"}
+# Read as well as written behind the password: they say what is on the network
+# and which logins exist.
+_SERVICE_PATHS = ("/api/service/", "/api/networks", "/api/camera-port")
+_GATED_PATHS = ("/api/discovery/", "/api/credentials", *_SERVICE_PATHS)
+_READS = ("GET", "HEAD", "OPTIONS")
 
 
 def _needs_settings_auth(request: Request) -> bool:
     path = request.url.path
     if path in _LOGIN_EXEMPT:
         return False
-    if is_setup_page(path) or path.startswith("/api/discovery/"):
+    if is_setup_page(path) or path.startswith(_GATED_PATHS):
         return True
-    if path.startswith("/api/") and request.method in ("POST", "PUT", "PATCH", "DELETE"):
+    if path.startswith("/api/") and request.method not in _READS:
         return True
     return False
 
@@ -92,7 +102,7 @@ async def require_settings_auth(request: Request, call_next):
         return await call_next(request)
     if not _needs_settings_auth(request):
         return await call_next(request)
-    if request.session.get("settings_auth"):
+    if signed_in(request):
         return await call_next(request)
     if is_setup_page(request.url.path):
         return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
@@ -106,6 +116,21 @@ app.add_middleware(SessionMiddleware, secret_key=settings.secret_key,
                    max_age=60 * 60 * 24 * 30)
 
 
+# --- Whose request is it -----------------------------------------------------
+# Added after the session layer, so it runs before everything else: a request
+# another website sent is refused before a session is even read.
+@app.middleware("http")
+async def refuse_foreign_requests(request: Request, call_next):
+    path, host = request.url.path, request.headers.get("host", "")
+    if path.startswith("/api/") and request.method not in _READS:
+        if not requestguard.same_origin(request.headers.get("origin", ""), host,
+                                        request.headers.get("sec-fetch-site", "")):
+            return JSONResponse({"detail": requestguard.WRONG_ORIGIN}, status_code=403)
+    if path.startswith(_SERVICE_PATHS) and not requestguard.local_name(host):
+        return JSONResponse({"detail": requestguard.WRONG_NAME}, status_code=403)
+    return await call_next(request)
+
+
 # --- Routers -----------------------------------------------------------------
 app.include_router(ui.router)
 app.include_router(cameras.router)
@@ -115,6 +140,7 @@ app.include_router(discovery.router)
 app.include_router(credentials.router)
 app.include_router(layouts.router)
 app.include_router(events.router)
+app.include_router(service.router)
 
 
 @app.get("/favicon.ico", include_in_schema=False)

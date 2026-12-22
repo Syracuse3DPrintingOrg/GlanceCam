@@ -1,5 +1,5 @@
 (function () {
-  const { api, problem, h, toast, busy } = GC;
+  const { api, problem, toast, busy } = GC;
 
   async function save(button, body, done, failed) {
     const r = await busy(button, 'Saving', () => api('POST', '/api/settings', body));
@@ -27,33 +27,5 @@
   const clear = document.getElementById('clear-password');
   if (clear) clear.addEventListener('click', async () => {
     if (await save(clear, { settings_password_clear: true }, 'Password removed.', 'The password was not removed.')) location.reload();
-  });
-
-  const logins = document.getElementById('logins');
-  async function loadLogins() {
-    const r = await api('GET', '/api/credentials');
-    const list = r.ok && Array.isArray(r.data) ? r.data : [];
-    logins.hidden = !list.length;
-    logins.querySelector('tbody').replaceChildren(...list.map((entry) => h('tr', {},
-      h('td', {}, entry.name),
-      h('td', { class: 'mono' }, entry.username || '-'),
-      h('td', { class: 'actions-cell' }, h('div', { class: 'actions' },
-        h('details', { class: 'confirm' },
-          h('summary', { class: 'btn btn-sm btn-ghost' }, 'Remove'),
-          h('button', { class: 'btn btn-sm btn-danger', type: 'button', onclick: async () => {
-            const gone = await api('DELETE', `/api/credentials/${entry.id}`);
-            if (!gone.ok) toast(problem(gone, 'The login was not removed.'));
-            loadLogins();
-          } }, 'Remove Login')))))));
-  }
-  loadLogins();
-
-  const form = document.getElementById('login-form');
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const body = Object.fromEntries(new FormData(form));
-    const r = await busy(form.querySelector('[type=submit]'), 'Saving', () => api('POST', '/api/credentials', body));
-    if (!r) return;
-    if (r.ok) { form.reset(); loadLogins(); } else toast(problem(r, 'The login was not saved.'));
   });
 })();

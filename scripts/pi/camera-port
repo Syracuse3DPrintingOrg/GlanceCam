@@ -1,0 +1,868 @@
+#!/usr/bin/python3 -I
+"""GlanceCam's camera port helper: one Ethernet port, set aside for a camera.
+
+Runs as root, because it takes a network port away from the rest of the system
+and hands out addresses on it. GlanceCam itself has no such rights and asks for
+this over a Unix socket that only its own account may open. The helper is
+installed outside GlanceCam's folder, owned by root, for the same reason.
+
+How a camera on the cable is kept apart from everything else:
+
+- The port moves into a network namespace of its own. Nothing on the cable can
+  reach this device or its other networks, the address server below can only
+  ever answer on this one port, and a camera whose factory address is also in
+  use on the real network cannot be confused with the device there.
+- The namespace lives exactly as long as the keeper process. When it ends, for
+  any reason, the kernel gives the port back. Nothing is written to the
+  system's network configuration, so a restart always undoes it.
+- Before handing out addresses the keeper asks whether anything else on the
+  cable does. If so, the port is on a real network: it is given back at once.
+
+GlanceCam reaches the camera at a stand-in address in 198.18.92.0/24 (a range
+reserved for test equipment, never routed), which is translated to whatever
+address the camera has. The stand-in belongs to the camera's MAC address, so it
+stays the same when the camera's own address changes.
+
+One JSON request per connection, one line, answered with one line:
+
+    {"cmd": "status"}                           ports and the current session
+    {"cmd": "start", "port": "eth1", "force": false}
+    {"cmd": "search"}                           look for the camera again
+    {"cmd": "look", "ip": "10.1.2.3"}           expect the camera here soon
+    {"cmd": "stop"}
+
+Every value is checked here, whatever the caller checked before.
+"""
+from __future__ import annotations
+
+import ctypes
+import fcntl
+import ipaddress
+import json
+import os
+import pwd
+import random
+import re
+import select
+import selectors
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+SOCKET_PATH = "/run/glancecam-camera-port.sock"
+SERVICE_USER = "glancecam"
+SESSION_IDLE = 30 * 60   # give the port back when GlanceCam stops asking
+HELPER_IDLE = 60         # with no session, exit; systemd starts it again
+MAX_REQUEST = 4096
+
+NEAR, FAR = "gcam0", "gcam1"     # the two ends between here and the namespace
+LINK_NET = "198.18.92"
+FIRST_ALIAS, LAST_ALIAS = 10, 250
+DHCP_NET = "192.168.92"          # what a camera asking for an address is given
+
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
+NET = Path("/sys/class/net")
+# Built-in ports that hang off the USB bus inside the board (Raspberry Pi 1 to 3).
+ONBOARD_USB = ("smsc95xx", "lan78xx")
+
+# Networks the makers' fixed factory addresses are in, searched first.
+FACTORY_NETS = ("192.168.1", "192.168.0", "192.0.0", "192.168.5", "192.168.226",
+                "192.168.2", "192.168.10", "192.168.100", "10.0.0", "10.10.10",
+                "172.16.0")
+
+WAITING, CHECKING, READY, FAILED = "waiting", "checking", "ready", "failed"
+
+
+class Refused(Exception):
+    """A request that was not carried out; ``code`` is for the caller."""
+
+    def __init__(self, code: str, text: str):
+        super().__init__(text)
+        self.code = code
+
+
+def run(*argv: str, stdin: str = "", check: bool = True) -> str:
+    done = subprocess.run(argv, input=stdin, capture_output=True, text=True,
+                          timeout=15, check=False,
+                          env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
+    if check and done.returncode:
+        raise OSError(f"{argv[0]}: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+# --- the ports of this device ------------------------------------------------
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _allowed_in_tests() -> list:
+    return [n for n in os.environ.get("GLANCECAM_PORT_TEST", "").split(",") if n]
+
+
+def is_ethernet(name: str) -> bool:
+    """A wired port of its own: not Wi-Fi, not virtual, not part of a bridge."""
+    base = NET / name
+    if not NAME_RE.match(name) or not base.exists():
+        return False
+    if name in _allowed_in_tests():
+        return True
+    return (_read(base / "type") == "1" and (base / "device").exists()
+            and not (base / "wireless").exists() and not (base / "phy80211").exists()
+            and not (base / "master").exists())
+
+
+def label(name: str) -> tuple:
+    """``(kind, words)`` for a port: built in, or a USB adapter and its name."""
+    device = (NET / name / "device")
+    driver = os.path.basename(os.path.realpath(device / "driver"))
+    path = os.path.realpath(device)
+    if "/usb" not in path or driver in ONBOARD_USB:
+        return "builtin", "Built-in Ethernet"
+    product = _read(Path(path).parent / "product")
+    product = "".join(c for c in product if c.isprintable())[:60]
+    return "usb", f"USB Ethernet adapter ({product})" if product else "USB Ethernet adapter"
+
+
+def ports() -> list:
+    try:
+        addresses = {link["ifname"]: [a["local"] for a in link.get("addr_info", [])]
+                     for link in json.loads(run("ip", "-j", "addr", "show") or "[]")
+                     if link.get("ifname")}
+        routes = [r.get("dev") for r in json.loads(run("ip", "-j", "-4", "route", "show",
+                                                       "default") or "[]")]
+    except (OSError, ValueError):
+        addresses, routes = {}, []
+    out = []
+    for name in sorted(os.listdir(NET)):
+        if not is_ethernet(name):
+            continue
+        kind, words = label(name)
+        out.append({
+            "name": name, "kind": kind, "label": words,
+            "mac": _read(NET / name / "address"),
+            # Reading either fails while the port is switched off.
+            "cable": _read(NET / name / "carrier") == "1",
+            "addresses": addresses.get(name, []),
+            # An address it gave itself (169.254, fe80) is not a network.
+            "network": name in routes or any(
+                not ipaddress.ip_address(a).is_link_local for a in addresses.get(name, [])),
+            "only_network": name in routes and not [r for r in routes if r != name],
+        })
+    return out
+
+
+# --- frames ------------------------------------------------------------------
+
+BROADCAST = b"\xff" * 6
+
+
+def mac_text(raw: bytes) -> str:
+    return ":".join(f"{b:02x}" for b in raw)
+
+
+def arp_request(mac: bytes, target: str, sender: str = "0.0.0.0") -> bytes:
+    """Who has ``target``? With no sender address, so any network can be asked."""
+    return (BROADCAST + mac + b"\x08\x06" + struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1)
+            + mac + socket.inet_aton(sender) + b"\0" * 6 + socket.inet_aton(target))
+
+
+def _checksum(data: bytes) -> int:
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def dhcp_discover(mac: bytes, xid: int) -> bytes:
+    """A request for an address, sent only to see whether anything answers."""
+    bootp = struct.pack("!BBBBIHH4s4s4s4s16s192s", 1, 1, 6, 0, xid, 0, 0x8000,
+                        b"\0" * 4, b"\0" * 4, b"\0" * 4, b"\0" * 4, mac + b"\0" * 10,
+                        b"\0" * 192)
+    bootp += b"\x63\x82\x53\x63" + b"\x35\x01\x01" + b"\x37\x02\x01\x03" + b"\xff"
+    bootp += b"\0" * max(0, 300 - len(bootp))
+    udp = struct.pack("!HHHH", 68, 67, 8 + len(bootp), 0) + bootp
+    head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0,
+                       b"\0" * 4, b"\xff" * 4)
+    head = head[:10] + struct.pack("!H", _checksum(head)) + head[12:]
+    return BROADCAST + mac + b"\x08\x00" + head + udp
+
+
+def _dhcp_hostname(payload: bytes) -> str:
+    """The name a device gives itself when it asks for an address."""
+    options = payload[240:]
+    i = 0
+    while i + 1 < len(options) and options[i] != 0xFF:
+        if options[i] == 0:
+            i += 1
+            continue
+        code, size = options[i], options[i + 1]
+        if code == 12:
+            text = options[i + 2:i + 2 + size].decode("ascii", "replace")
+            return "".join(c for c in text if c.isalnum() or c in "-_. ")[:64]
+        i += 2 + size
+    return ""
+
+
+def read_frame(frame: bytes) -> dict:
+    """What one frame says about its sender.
+
+    ``{"mac", "ip"?, "hostname"?, "server"?}`` or {}. ``server`` is True for an
+    answer from another address server. Pure, and never raises on short frames.
+    """
+    if len(frame) < 14:
+        return {}
+    source, kind = frame[6:12], frame[12:14]
+    if source[0] & 1:
+        return {}
+    out = {"mac": mac_text(source)}
+    if kind == b"\x08\x06" and len(frame) >= 42:
+        if frame[14:20] != b"\x00\x01\x08\x00\x06\x04":
+            return {}
+        out["mac"], out["ip"] = mac_text(frame[22:28]), socket.inet_ntoa(frame[28:32])
+    elif kind == b"\x08\x00" and len(frame) >= 34 and frame[14] >> 4 == 4:
+        size = (frame[14] & 0x0F) * 4
+        out["ip"] = socket.inet_ntoa(frame[26:30])
+        udp = frame[14 + size:]
+        if frame[23] == 17 and len(udp) >= 8 + 240:
+            sport, dport = struct.unpack("!HH", udp[:4])
+            if (sport, dport) == (67, 68) or (sport == 67 and udp[8] == 2):
+                out["server"] = True
+            elif (sport, dport) == (68, 67):
+                name = _dhcp_hostname(udp[8:])
+                if name:
+                    out["hostname"] = name
+    else:
+        return {}
+    if not usable(out.get("ip", "")):
+        out.pop("ip", None)
+    return out
+
+
+def usable(ip: str) -> bool:
+    """An address a camera could really have."""
+    try:
+        addr = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return False
+    return not (addr.is_multicast or addr.is_unspecified or addr.is_loopback
+                or addr.is_reserved or str(addr).endswith((".255", ".0"))
+                or str(addr).startswith(LINK_NET + "."))
+
+
+def better(new: str, old: str) -> bool:
+    """Whether ``new`` replaces ``old`` as a device's address. A self-assigned
+    169.254 address never wins over one that was set."""
+    return bool(new) and (not old or not new.startswith("169.254.")
+                          or old.startswith("169.254."))
+
+
+def sweep_order(found: bool, deep: bool) -> list:
+    """The addresses to ask for: factory networks, then everything a small
+    site is likely to use, unless a device has been found by then."""
+    nets = list(FACTORY_NETS)
+    if deep and not found:
+        nets += [f"192.168.{n}" for n in range(256) if f"192.168.{n}" not in nets]
+        nets += [f"169.254.{n}" for n in range(256)]
+    return nets
+
+
+# --- the keeper: everything inside the namespace -------------------------------
+
+SIOCGIFFLAGS, SIOCGIFHWADDR, SIOCETHTOOL = 0x8913, 0x8927, 0x8946
+CLONE_NEWNET = 0x40000000
+
+
+def new_namespace() -> None:
+    if hasattr(os, "unshare"):
+        os.unshare(CLONE_NEWNET)
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.unshare(CLONE_NEWNET):
+        raise OSError(ctypes.get_errno(), "unshare")
+
+
+class Keeper:
+    """Holds the port, looks for cameras on it and keeps their stand-ins."""
+
+    def __init__(self, port: str, parent: int):
+        self.port, self.parent = port, parent
+        self.state, self.error, self.code = WAITING, "", ""
+        self.devices: dict = {}      # mac -> {ip, alias, hostname, seen, dhcp}
+        self.noticed: dict = {}      # the same frames, kept until the port is known
+        self.own: dict = {}          # our own address on each camera network
+        self.dhcp = None
+        self.queue: list = []
+        self.waiting_frames: list = []
+        self.expected = ""
+        self.timers: dict = {}
+        self.link = {"cable": False, "speed": 0, "duplex": ""}
+        self.told = ""
+        self.typed = b""
+
+    # -- telling the helper
+    def tell(self) -> None:
+        now = time.monotonic()
+        devices = [{"mac": mac, "ip": d["ip"], "alias": d["alias"],
+                    "hostname": d["hostname"], "dhcp": d["dhcp"],
+                    "online": now - d["seen"] < 45}
+                   for mac, d in self.devices.items() if d["ip"]]
+        text = json.dumps({"state": self.state, "error": self.error, "code": self.code,
+                           "link": self.link, "searching": bool(self.queue),
+                           "devices": devices})
+        if text != self.told:
+            self.told = text
+            sys.stdout.write(text + "\n")
+            sys.stdout.flush()
+
+    # -- setting up
+    def prepare(self) -> None:
+        run("ip", "link", "set", "lo", "up")
+        run("ip", "addr", "add", f"{LINK_NET}.2/30", "dev", FAR)
+        run("ip", "link", "set", FAR, "up")
+        for name, value in (("net/ipv4/ip_forward", "1"),
+                            ("net/ipv4/conf/all/rp_filter", "0"),
+                            (f"net/ipv4/conf/{self.port}/rp_filter", "0"),
+                            (f"net/ipv6/conf/{self.port}/disable_ipv6", "1")):
+            try:
+                Path("/proc/sys", name).write_text(value)
+            except OSError:
+                if name.endswith("ip_forward"):
+                    raise
+        run("nft", "-f", "-", stdin=f"""
+table ip gcam {{
+  map aliases {{ type ipv4_addr : ipv4_addr; }}
+  chain inward {{
+    type nat hook prerouting priority dstnat;
+    iifname "{FAR}" dnat to ip daddr map @aliases
+  }}
+  chain outward {{
+    type nat hook postrouting priority srcnat;
+    oifname "{self.port}" masquerade
+  }}
+  chain through {{
+    type filter hook forward priority filter; policy drop;
+    ct state established,related accept
+    iifname "{FAR}" oifname "{self.port}" ct status dnat accept
+  }}
+  chain arriving {{
+    type filter hook input priority filter; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+    iifname "{self.port}" udp dport 67 accept
+    ip protocol icmp accept
+  }}
+}}
+""")
+        run("ip", "link", "set", self.port, "up")
+        self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+        self.sock.bind((self.port, 0))
+        self.sock.setblocking(False)
+        self.ctl = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.mac = fcntl.ioctl(self.ctl, SIOCGIFHWADDR,
+                               struct.pack("256s", self.port.encode()))[18:24]
+
+    def read_link(self) -> dict:
+        try:
+            flags = struct.unpack("H", fcntl.ioctl(self.ctl, SIOCGIFFLAGS, struct.pack(
+                "256s", self.port.encode()))[16:18])[0]
+        except OSError:
+            raise Refused("unplugged", "The Ethernet adapter was unplugged.") from None
+        if not flags & 0x40:  # IFF_RUNNING: a cable with something at the other end
+            return {"cable": False, "speed": 0, "duplex": ""}
+        speed, duplex = 0, ""
+        buf = ctypes.create_string_buffer(struct.pack("I", 1), 44)  # ETHTOOL_GSET
+        try:
+            fcntl.ioctl(self.ctl, SIOCETHTOOL, struct.pack(
+                "16sP", self.port.encode(), ctypes.addressof(buf)))
+            low, duplex_code = struct.unpack_from("HB", buf.raw, 12)
+            high = struct.unpack_from("H", buf.raw, 28)[0]
+            speed = (high << 16) | low
+            speed = speed if speed < 0xFFFF else 0
+            duplex = {0: "half", 1: "full"}.get(duplex_code, "")
+        except OSError:
+            pass
+        return {"cable": True, "speed": speed, "duplex": duplex}
+
+    # -- addresses
+    def own_address(self, ip: str) -> None:
+        """Take an address in the camera's own network, once per network."""
+        link_local = ip.startswith("169.254.")
+        net = "169.254" if link_local else ip.rsplit(".", 1)[0]
+        if net in self.own or len(self.own) >= 64:
+            return
+        taken = {d["ip"] for d in self.devices.values()} | {ip, self.expected}
+        for last in (250, 249, 248, 247, 246, 9, 8, 7):
+            mine = f"169.254.92.{last}" if link_local else f"{net}.{last}"
+            if mine not in taken and self.is_free(mine):
+                run("ip", "addr", "add", f"{mine}/{16 if link_local else 24}",
+                    "dev", self.port, check=False)
+                self.own[net] = mine
+                return
+
+    def is_free(self, ip: str) -> bool:
+        """Nothing on the cable answers for ``ip``. Frames read meanwhile that
+        say something else are kept for the main loop."""
+        self.send(arp_request(self.mac, ip))
+        until = time.monotonic() + 0.3
+        while (left := until - time.monotonic()) > 0:
+            if not select.select([self.sock], [], [], left)[0]:
+                break
+            info = self.next_frame()
+            if info and info.get("ip") == ip:
+                return False
+            if info:
+                self.waiting_frames.append(info)
+        return True
+
+    def moved_onto_us(self, ip: str) -> None:
+        """A device has the address we took: take another one there."""
+        for net, mine in list(self.own.items()):
+            if mine == ip and net != DHCP_NET:
+                run("ip", "addr", "del", f"{mine}/{16 if net == '169.254' else 24}",
+                    "dev", self.port, check=False)
+                del self.own[net]
+
+    def map_alias(self, alias: str, old: str, new: str) -> None:
+        text = f"delete element ip gcam aliases {{ {alias} : {old} }}\n" if old else ""
+        run("nft", "-f", "-", stdin=text +
+            f"add element ip gcam aliases {{ {alias} : {new} }}\n")
+
+    def seen(self, info: dict) -> None:
+        mac, ip = info["mac"], info.get("ip", "")
+        if mac == mac_text(self.mac):
+            return
+        if info.get("server"):
+            raise Refused("network", "Something on this port already gives out "
+                          "addresses, so it is connected to a network.")
+        if self.state != READY:
+            # Until this is known to be a camera's cable, only listen: taking an
+            # address on somebody's network could clash with a device there.
+            if mac in self.noticed or len(self.noticed) < 256:
+                self.noticed[mac] = {**self.noticed.get(mac, {}), **info}
+            return
+        device = self.devices.get(mac)
+        if device is None:
+            if not ip and not info.get("hostname"):
+                return
+            used = {d["alias"] for d in self.devices.values()}
+            alias = next((f"{LINK_NET}.{n}" for n in range(FIRST_ALIAS, LAST_ALIAS + 1)
+                          if f"{LINK_NET}.{n}" not in used), "")
+            if not alias:
+                return
+            device = self.devices[mac] = {"ip": "", "alias": alias, "hostname": "",
+                                          "seen": 0.0, "dhcp": False}
+        device["seen"] = time.monotonic()
+        device["hostname"] = info.get("hostname") or device["hostname"]
+        if ip and ip != device["ip"] and better(ip, device["ip"]):
+            self.moved_onto_us(ip)
+            self.own_address(ip)
+            self.map_alias(device["alias"], device["ip"], ip)
+            device["ip"] = ip
+            device["dhcp"] = ip.startswith(DHCP_NET + ".")
+
+    # -- the address server
+    def start_dhcp(self) -> None:
+        if DHCP_NET not in self.own:
+            run("ip", "addr", "add", f"{DHCP_NET}.1/24", "dev", self.port)
+            self.own[DHCP_NET] = f"{DHCP_NET}.1"
+        try:
+            pwd.getpwnam("dnsmasq")
+            user = "dnsmasq"
+        except KeyError:
+            user = "nobody"
+        # No gateway and no name server (options 3 and 6 left empty): a computer
+        # plugged in by mistake keeps its own way to the internet.
+        self.dhcp = subprocess.Popen(
+            ["dnsmasq", "--keep-in-foreground", "--conf-file=/dev/null", "--port=0",
+             "--pid-file=", "--leasefile-ro", "--log-facility=/dev/null", f"--user={user}",
+             f"--interface={self.port}", "--bind-interfaces", "--dhcp-authoritative",
+             f"--dhcp-range={DHCP_NET}.50,{DHCP_NET}.200,255.255.255.0,10m",
+             "--dhcp-option=3", "--dhcp-option=6"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
+
+    def stop_dhcp(self) -> None:
+        if self.dhcp:
+            self.dhcp.terminate()
+            try:
+                self.dhcp.wait(3)
+            except subprocess.TimeoutExpired:
+                self.dhcp.kill()
+            self.dhcp = None
+
+    # -- the clockwork
+    def after(self, name: str, seconds: float) -> None:
+        self.timers[name] = time.monotonic() + seconds
+
+    def due(self, name: str) -> bool:
+        if name in self.timers and time.monotonic() >= self.timers[name]:
+            del self.timers[name]
+            return True
+        return False
+
+    def send(self, frame: bytes) -> None:
+        try:
+            self.sock.send(frame)
+        except OSError:
+            pass  # the cable came out: the link check notices
+
+    def ask_for_server(self) -> None:
+        self.send(dhcp_discover(self.mac, random.getrandbits(32)))
+
+    def search(self, deep: bool) -> None:
+        self.queue = sweep_order(any(d["ip"] for d in self.devices.values()), deep)
+        self.after("sweep", 0)
+
+    def cable_in(self) -> None:
+        # Seven seconds: a home router checks that an address is free for about
+        # three before it answers.
+        self.state = CHECKING
+        self.after("checked", 7)
+        for n, wait in enumerate((0, 1, 2.5, 4.5)):
+            self.after(f"ask{n}", wait)
+
+    def cable_out(self) -> None:
+        self.state = WAITING
+        self.stop_dhcp()
+        self.queue, self.noticed = [], {}
+        self.timers = {"link": self.timers["link"]} if "link" in self.timers else {}
+        for device in self.devices.values():
+            device["seen"] = -1e9
+
+    def tick(self) -> None:
+        if self.due("link"):
+            before = self.link["cable"]
+            self.link = self.read_link()
+            if self.link["cable"] and not before:
+                self.cable_in()
+            elif before and not self.link["cable"]:
+                self.cable_out()
+            self.after("link", 1)
+        for name in [n for n in self.timers if n.startswith("ask")]:
+            if self.due(name):
+                self.ask_for_server()
+        if self.due("checked"):
+            self.start_dhcp()
+            self.state = READY
+            self.waiting_frames += self.noticed.values()
+            self.noticed = {}
+            self.search(deep=True)
+            self.after("again", 20)
+            self.after("refresh", 5)
+            # A switch can hold a new port back for half a minute, which hides
+            # the network's own address server from the first check.
+            for n, wait in enumerate((5, 15, 30, 50)):
+                self.after(f"asklate{n}", wait)
+        if self.state == READY and self.dhcp and self.dhcp.poll() is not None:
+            raise Refused("dhcp", "The address server for the camera stopped.")
+        if self.due("again"):
+            if not self.queue:
+                self.search(deep=False)
+            self.after("again", 20)
+        if self.due("refresh"):
+            for device in self.devices.values():
+                if device["ip"]:
+                    self.send(arp_request(self.mac, device["ip"]))
+            if self.expected:
+                self.send(arp_request(self.mac, self.expected))
+            self.after("refresh", 5)
+        if self.queue and self.due("sweep"):
+            net = self.queue.pop(0)
+            for last in range(1, 255):
+                self.send(arp_request(self.mac, f"{net}.{last}"))
+            self.after("sweep", 0.05)
+
+    def command(self, request: dict) -> None:
+        if request.get("cmd") == "search" and self.state == READY:
+            self.search(deep=True)
+        elif request.get("cmd") == "look" and usable(str(request.get("ip"))):
+            self.expected = request["ip"]
+
+    def loop(self) -> None:
+        self.after("link", 0)
+        with selectors.DefaultSelector() as sel:
+            sel.register(self.sock, selectors.EVENT_READ)
+            sel.register(0, selectors.EVENT_READ)
+            while True:
+                soon = min(self.timers.values(), default=time.monotonic() + 1)
+                for key, _events in sel.select(max(0.0, min(1.0, soon - time.monotonic()))):
+                    if key.fileobj is self.sock:
+                        self.receive()
+                    elif not self.read_commands():
+                        return  # the helper is gone, or said to stop
+                while self.waiting_frames:
+                    self.seen(self.waiting_frames.pop(0))
+                self.tick()
+                self.tell()
+
+    def read_commands(self) -> bool:
+        data = os.read(0, MAX_REQUEST)
+        *lines, self.typed = (self.typed + data).split(b"\n")
+        for line in lines:
+            self.command(json.loads(line))
+        return bool(data)
+
+    def next_frame(self) -> dict | None:
+        """One frame from the cable, or None when there are none left."""
+        try:
+            frame, where = self.sock.recvfrom(1600)
+        except OSError:
+            return None  # nothing waiting, or the port went down: the link check says so
+        return {} if where[2] == socket.PACKET_OUTGOING else read_frame(frame)
+
+    def receive(self) -> None:
+        for _ in range(200):
+            info = self.next_frame()
+            if info is None:
+                return
+            if info:
+                self.seen(info)
+
+    def give_back(self) -> None:
+        self.stop_dhcp()
+        run("ip", "addr", "flush", "dev", self.port, check=False)
+        run("ip", "link", "set", self.port, "down", check=False)
+        run("ip", "link", "set", self.port, "netns", str(self.parent), check=False)
+
+
+def keep(port: str, parent: int) -> int:
+    new_namespace()
+    # Close to the kernel's own cleanup, but at once and in order.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    print("ready", flush=True)
+    if os.read(0, 3) != b"go\n":
+        return 1
+    keeper = Keeper(port, parent)
+    try:
+        keeper.prepare()
+        keeper.tell()
+        keeper.loop()
+    except Refused as exc:
+        keeper.state, keeper.code, keeper.error = FAILED, exc.code, str(exc)
+        keeper.tell()
+    except OSError as exc:
+        keeper.state, keeper.code = FAILED, "system"
+        keeper.error = f"The port could not be set up ({exc})."[:300]
+        keeper.tell()
+    finally:
+        keeper.give_back()
+    return 0
+
+
+# --- the helper: answers GlanceCam -------------------------------------------
+
+class Session:
+    """One port in use, and the last thing its keeper said."""
+
+    def __init__(self, port: dict):
+        self.port = port
+        self.last: dict = {"state": WAITING, "devices": [], "link": {}}
+        self.over = threading.Event()
+        name = port["name"]
+        self.child = subprocess.Popen(
+            [sys.executable, "-I", os.path.abspath(__file__), "keep", name, str(os.getpid())],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            start_new_session=True,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C",
+                 "GLANCECAM_PORT_TEST": os.environ.get("GLANCECAM_PORT_TEST", "")})
+        try:
+            if self.child.stdout.readline().strip() != "ready":
+                raise OSError("the port's own network could not be made")
+            pid = str(self.child.pid)
+            run("ip", "link", "del", NEAR, check=False)
+            run("ip", "link", "add", NEAR, "type", "veth", "peer", "name", FAR, "netns", pid)
+            run("ip", "addr", "add", f"{LINK_NET}.1/30", "dev", NEAR)
+            run("ip", "link", "set", NEAR, "up")
+            run("ip", "route", "replace", f"{LINK_NET}.0/24", "via", f"{LINK_NET}.2")
+            run("ip", "link", "set", name, "down")
+            run("ip", "link", "set", name, "netns", pid)
+            self.write("go")
+        except OSError as exc:
+            self.close()
+            raise Refused("system", f"The port could not be set up ({exc}).") from None
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def write(self, line: str) -> None:
+        try:
+            self.child.stdin.write(line + "\n")
+            self.child.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def listen(self) -> None:
+        for line in self.child.stdout:
+            try:
+                self.last = json.loads(line)
+            except ValueError:
+                continue
+        self.child.wait()
+        if self.last.get("state") != FAILED:
+            self.last = {**self.last, "state": FAILED, "code": "stopped",
+                         "error": "The port was given back.", "devices": []}
+        self.over.set()
+
+    def close(self) -> None:
+        try:
+            self.child.stdin.close()  # the keeper ends when it cannot read this
+        except OSError:
+            pass
+        try:
+            self.child.wait(8)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            # Whatever the keeper started ends with it: a process left inside
+            # would hold on to the port.
+            os.killpg(self.child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.child.wait()
+        run("ip", "link", "del", NEAR, check=False)
+        name = self.port["name"]
+        for _ in range(30):  # the kernel gives a port back a moment later
+            if (NET / name).exists():
+                run("ip", "link", "set", name, "up", check=False)
+                return
+            time.sleep(0.1)
+
+
+class Helper:
+    def __init__(self) -> None:
+        self.session = None
+        self.used = time.monotonic()
+
+    def view(self) -> dict:
+        session = None
+        if self.session:
+            session = {"port": self.session.port["name"], "label": self.session.port["label"],
+                       **self.session.last}
+        return {"ok": True, "ports": ports(), "session": session}
+
+    def end(self) -> None:
+        if self.session:
+            self.session.close()
+            self.session = None
+
+    def start(self, name, force: bool) -> dict:
+        if self.session and not self.session.over.is_set():
+            raise Refused("busy", "A camera port is already in use.")
+        self.end()
+        port = next((p for p in ports() if p["name"] == name), None)
+        if port is None:
+            raise Refused("unknown", "That is not an Ethernet port of this device.")
+        if port["network"] and not force:
+            raise Refused("in_use", "This port is connected to a network.")
+        self.session = Session(port)
+        return self.view()
+
+    def answer(self, request: dict) -> dict:
+        cmd = request.get("cmd")
+        if cmd == "status":
+            return self.view()
+        if cmd == "start":
+            return self.start(request.get("port"), request.get("force") is True)
+        if cmd == "stop":
+            self.end()
+            return self.view()
+        if cmd in ("search", "look"):
+            if not self.session:
+                raise Refused("idle", "No camera port is in use.")
+            if cmd == "look" and not usable(str(request.get("ip"))):
+                raise Refused("address", "That is not a usable address.")
+            self.session.write(json.dumps({"cmd": cmd, "ip": str(request.get("ip", ""))}))
+            return self.view()
+        raise Refused("unknown", "Unknown request.")
+
+    def handle(self, conn: socket.socket) -> None:
+        conn.settimeout(5)
+        _pid, uid, _gid = struct.unpack("3i", conn.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid not in allowed_uids():
+            return
+        data = b""
+        while b"\n" not in data and len(data) < MAX_REQUEST:
+            chunk = conn.recv(MAX_REQUEST)
+            if not chunk:
+                break
+            data += chunk
+        try:
+            request = json.loads(data.split(b"\n", 1)[0])
+            reply = self.answer(request if isinstance(request, dict) else {})
+        except Refused as exc:
+            reply = {"ok": False, "code": exc.code, "error": str(exc)}
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            reply = {"ok": False, "code": "system", "error": str(exc)[:300]}
+        self.used = time.monotonic()
+        conn.sendall(json.dumps(reply).encode() + b"\n")
+
+    def serve(self, listener: socket.socket) -> None:
+        listener.settimeout(2)
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except socket.timeout:
+                idle = time.monotonic() - self.used
+                if self.session and idle > SESSION_IDLE:
+                    self.end()
+                    self.used = time.monotonic()
+                elif not self.session and idle > HELPER_IDLE:
+                    return
+                continue
+            with conn:
+                try:
+                    self.handle(conn)
+                except OSError:
+                    pass  # the caller went away
+
+
+def allowed_uids() -> set:
+    uids = {0}
+    try:
+        uids.add(pwd.getpwnam(SERVICE_USER).pw_uid)
+    except KeyError:
+        pass
+    return uids
+
+
+def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "keep" and is_name(sys.argv[2]):
+        return keep(sys.argv[2], int(sys.argv[3]))
+    if sys.argv[1:] != ["serve"]:
+        print("usage: camera-port serve", file=sys.stderr)
+        return 2
+    if int(os.environ.get("LISTEN_FDS", "0")) >= 1:
+        listener = socket.socket(fileno=3)  # handed over by systemd
+    else:
+        path = os.environ.get("GLANCECAM_PORT_SOCKET", SOCKET_PATH)
+        if os.path.exists(path):
+            os.unlink(path)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(path)
+        os.chmod(path, 0o600)
+        listener.listen(8)
+    helper = Helper()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        helper.serve(listener)
+    finally:
+        helper.end()
+    return 0
+
+
+def is_name(text: str) -> bool:
+    return bool(NAME_RE.match(text))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -21,6 +21,7 @@ from ..services import credentials
 from ..services import go2rtc
 from ..services import netguard
 from ..services import snapshots
+from ..services.commission import factory, profiles
 from ..services.discovery import homeassistant, lanscan
 from ..templating import base_context, on_device_screen, templates
 
@@ -87,6 +88,32 @@ async def camera_page(request: Request, camera_id: str):
     ctx["cam"] = cam
     ctx["logins"] = credentials.list_public()
     return templates.TemplateResponse(request, "camera.html", ctx)
+
+
+def _plain(path: str, template: str, page: str, **extra):
+    """A setup page whose script does the rest."""
+    async def show(request: Request):
+        ctx = base_context(request, page=page)
+        ctx.update({key: value(request) for key, value in extra.items()})
+        return templates.TemplateResponse(request, template, ctx)
+    router.add_api_route(path, show, methods=["GET"], include_in_schema=False)
+
+
+def _logins(_request: Request) -> list:
+    return credentials.list_public()
+
+
+_plain("/commissioning", "commissioning.html", "commissioning", logins=_logins,
+       profiles=lambda _r: profiles.listing(), phone_address=lambda r: _phone_address(r))
+_plain("/profiles", "profiles.html", "commissioning", logins=_logins)
+_plain("/camera-port", "camera_port.html", "camera-port",
+       phone_address=lambda r: _phone_address(r))
+_plain("/diagnostics", "diagnostics.html", "diagnostics", logins=_logins,
+       cameras=lambda _r: [c for c in _camera_rows() if c["source"] != "homeassistant"])
+_plain("/networks", "networks.html", "networks")
+_plain("/logins", "logins.html", "logins",
+       makers=lambda _r: factory.catalogue())
+_plain("/service-log", "service_log.html", "service-log")
 
 
 @router.get("/layouts")

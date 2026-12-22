@@ -1,12 +1,15 @@
 # GlanceCam
 
-GlanceCam is a quick-glance camera viewer for your local network. Point it at
-the IP cameras you already own and it shows them all in one grid you can take
-in at a glance. Click a camera to fill the screen, click again to go back.
+GlanceCam is a quick-glance camera viewer for your local network, and a service
+tool for the cameras on it. Point it at your IP cameras and it shows them all in
+one grid you can take in at a glance. Click a camera to fill the screen, click
+again to go back.
 
-That is the whole idea. GlanceCam is not an NVR: it does not record, it has no
-timeline to scrub, and nothing leaves your network. It is the wall display or
-the tab you keep open to see what is happening right now.
+On a job, the same program commissions new cameras, finds out what is wrong with
+old ones, and keeps a record of both.
+
+GlanceCam is not an NVR: it does not record, it has no timeline to scrub, and
+nothing leaves your network.
 
 ## What you get
 
@@ -29,6 +32,11 @@ the tab you keep open to see what is happening right now.
   thumbnail; press one to put that camera on the screen.
 - An optional password that locks the setup pages while leaving
   the live grid open.
+- Commissioning: a new password, a view-only account, clock, name and address for
+  one camera or thirty, with cloud access and other open doors closed.
+- A camera port: plug a camera straight into a Raspberry Pi and it is found,
+  whatever address it has.
+- Diagnostics that measure the network path and the streams and say what to do.
 
 ## Quickstart with Docker
 
@@ -65,10 +73,92 @@ points the saved camera at the new one.
 | Shown in the search | Meaning |
 |---|---|
 | New | A camera that is not on Live View yet |
-| Added | Already one of your cameras |
+| Saved | Already one of your cameras |
+| Commissioned | Set up with this GlanceCam before. Its login is known |
+| No password | New, and waiting for its first password. Commission it |
 | Moved | One of your cameras, at a new address |
 | Possible | Answers like a camera might. Set it up if you recognise it |
-| No Stream | A camera maker's device that offers no local stream |
+| No stream | A camera maker's device that offers no local stream |
+| Not reachable | Announces itself from an address outside your network, as new cameras do. Use the camera port |
+
+## Service tools
+
+### Networks
+
+Networks lists the ranges a search covers. The networks this device is on are there
+already; add others, such as a camera VLAN, or let Find Networks look for them. It
+asks the usual router addresses, so a network that is closed off from this one does
+not show up. One search covers up to 32 networks the size of a /24.
+
+### Commissioning
+
+1. Under Logins, save the administrator login your cameras should have, and a viewer
+   login if you want one. A password of 15 or 16 characters suits every maker.
+2. Under Commissioning, Profiles, make a profile: which logins, the time server and
+   time zone, and whether cameras keep their address, take one by DHCP, or get fixed
+   ones in order from the first you enter.
+3. Search the network or enter an address, tick the cameras, and choose Commission.
+
+| Cameras | How they are set up |
+|---|---|
+| Hikvision, and brands built on it | Activation with the first password, then ISAPI |
+| Dahua, Amcrest, Lorex and similar | First password as on the camera's own page, then the HTTP API |
+| Axis | First account and settings over VAPIX |
+| Reolink | Web port opened first where it is closed, then the camera's API |
+| Others | ONVIF, where the camera offers it |
+
+A camera that already has a password needs it: choose the login under Current Login.
+Factory Login tries what the maker published, at most three times per camera in half
+an hour. Makers differ in what can be set over the network. A step a camera does not
+offer is reported as skipped, and the rest go on.
+
+### Camera Port
+
+For a camera that is new, has a forgotten address, or came back from a site. It needs
+GlanceCam installed directly on a Raspberry Pi or another Debian computer.
+
+1. Connect the camera to the Ethernet port or a USB Ethernet adapter. The Raspberry Pi
+   does not power it: use a PoE injector, a PoE switch in between, or the camera's own
+   supply.
+2. Under Camera Port, choose Use for Camera beside that port.
+3. The camera appears within a minute or so. Commission it, diagnose it, or open its
+   web page.
+4. Choose Give Port Back.
+
+While it is in use the port is separate from everything else on the device: the camera
+cannot reach your network, nobody on your network can listen in while it gets its
+password, and an address that is also in use there is no problem. If
+the port carries the device's own network connection you are asked first, and it cannot
+be the one you are connected through; use the device's own screen or Wi-Fi instead. The
+port is given back by itself when no page has asked about it for half an hour, and by a
+restart.
+
+A camera set to a fixed address joins Live View right away and shows a picture once it
+is installed. One set to DHCP is recognised by the next search on its network.
+
+### Diagnostics
+
+Choose a saved camera or enter an address. The login is tried once. The report says what
+was found and what to do:
+
+| Check | Looks for |
+|---|---|
+| Network path, cable link | Lost packets, slow answers, a bad cable |
+| Services, ONVIF, clock | RTSP switched off, a clock that is wrong |
+| Login, accounts | A refused login, accounts nobody needs |
+| Streams | Size, frame rate, bitrate, time between full pictures, lost packets, a camera that ends the stream by itself |
+| Open doors | Video without a login, Telnet, FTP or SSH, a factory login that still works |
+
+### Service Log
+
+Every commissioning and diagnosis is recorded, with the camera's serial number, firmware,
+MAC address and address. Export CSV gives a spreadsheet file to hand over.
+
+### Before using these on somebody else's network
+
+Set a settings password under Configuration: without one, anyone on that network can open
+these pages. If you reach GlanceCam by a public name through a reverse proxy, set the
+environment variable `GLANCECAM_HOSTS` to that name, or the service tools refuse it.
 
 ## Raspberry Pi native install
 
@@ -111,7 +201,11 @@ sudo bash install.sh --rotation 90 --kiosk true
 
 See `install.sh --help` for the full list of flags and environment
 variables (`GLANCECAM_MODE`, `GLANCECAM_KIOSK`, `GLANCECAM_ROTATION`,
-`GLANCECAM_HOSTNAME`, `GLANCECAM_TOUCH`, `GLANCECAM_STREAMDECK`).
+`GLANCECAM_HOSTNAME`, `GLANCECAM_TOUCH`, `GLANCECAM_STREAMDECK`,
+`GLANCECAM_CAMERA_PORT`).
+
+The camera port uses a small helper that runs as root, only while it is needed. Leave it
+out with `GLANCECAM_CAMERA_PORT=false`.
 
 On a Pi the web page is also reachable by name at `http://glance.local:9292`.
 Set up a second GlanceCam Pi and it takes the next free name (`glance-2`,

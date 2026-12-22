@@ -1,0 +1,44 @@
+{% extends "shell.html" %}
+{% block title %}Camera Port - {{ app_name }}{% endblock %}
+{% block crumb %}Service / Camera Port{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Camera Port</h1>
+    <p class="hint">Sets one Ethernet port of this device aside for a camera plugged straight into it, whatever address the camera has. The port can be built in or a USB adapter.</p>
+    {% if phone_address %}<p class="hint">Also available from a phone or computer on this network: <span class="mono">{{ phone_address }}/camera-port</span></p>{% endif %}
+  </div>
+  <div class="actions" id="session-actions" hidden>
+    <button class="btn" type="button" id="search-again">Search Again</button>
+    <button class="btn btn-primary" type="button" id="give-back">Give Port Back</button>
+  </div>
+</div>
+<div class="stack">
+  <div class="alert alert-danger" id="port-error" role="alert" hidden></div>
+  <div class="empty" id="unavailable" hidden>No camera port here. It needs GlanceCam installed directly on a Raspberry Pi or another Debian computer; run the installer again there to add it.</div>
+  <section id="choose" hidden>
+    <div class="table-wrap">
+      <table class="table" id="ports">
+        <thead><tr><th>Port</th><th>Cable</th><th>Used for</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="empty" id="no-ports" hidden>No Ethernet port. Plug in a USB Ethernet adapter.</div>
+    <p class="hint">This device does not power the camera. Use a PoE injector or a PoE switch between them, or the camera's own power supply.</p>
+  </section>
+  <section class="card" id="session" hidden>
+    <h2 id="session-title"></h2>
+    <dl class="facts">
+      <dt>State</dt><dd id="session-state"></dd>
+      <dt>Cable</dt><dd id="session-cable"></dd>
+    </dl>
+  </section>
+  <div class="table-wrap" id="devices" hidden>
+    <table class="table">
+      <thead><tr><th>Address</th><th>Device</th><th>MAC address</th><th>State</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/camera-port.js?v={{ app_version }}"></script>{% endblock %}

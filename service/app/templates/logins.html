@@ -1,0 +1,67 @@
+{% extends "shell.html" %}
+{% block title %}Logins - {{ app_name }}{% endblock %}
+{% block crumb %}System / Logins{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Logins</h1>
+    <p class="hint">Passwords stay on this device and are not shown again.</p>
+  </div>
+</div>
+<div class="stack">
+  <section class="card">
+    <h2>Saved Logins</h2>
+    <p class="hint">Camera logins to choose from during setup and in commissioning profiles.</p>
+    <div class="table-wrap" id="logins" hidden>
+      <table class="table"><thead><tr><th>Name</th><th>Username</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody></tbody></table>
+    </div>
+    <form class="form spaced" id="login-form">
+      <label>Name <input name="name" maxlength="80" required></label>
+      <div class="pair">
+        <label>Username <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label>Password <input type="password" name="password" autocomplete="new-password"></label>
+      </div>
+      <p class="hint">For commissioning, a password of 15 or 16 letters, digits and ! @ $ * - _ + = . , ? suits every maker.</p>
+      <div class="form-actions"><button class="btn btn-primary" type="submit">Add Login</button></div>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Factory Logins</h2>
+    <p class="hint">What new and factory-reset cameras accept, from the makers' own documents. Commissioning tries them for you, at most three times per camera.</p>
+    <div class="row-form no-print"><label>Maker <input id="maker-filter" autocomplete="off" placeholder="Filter"></label></div>
+    <div class="table-wrap spaced">
+      <table class="table" id="makers">
+        <thead><tr><th>Maker</th><th>Username / password</th><th>First use</th><th>Factory address</th></tr></thead>
+        <tbody>
+          {% for m in makers %}
+          <tr data-maker="{{ ([m.maker] + (m.also or [])) | join(' ') | lower }}">
+            <td><a href="{{ m.source }}" rel="noreferrer noopener" target="_blank">{{ m.maker }}</a></td>
+            <td>{% for l in m.logins %}<div><span class="mono">{{ l.username }} / {{ l.password or '(empty)' }}</span>{% if l.note %} <span class="hint">{{ l.note }}</span>{% endif %}{% if not l.confirmed %} <span class="badge">Unconfirmed</span>{% endif %}</div>{% else %}None{% endfor %}</td>
+            <td>{{ m.first_use }}{% if m.password_rules %}<div class="hint">{{ m.password_rules }}</div>{% endif %}{% if m.note %}<div class="hint">{{ m.note }}</div>{% endif %}{% if m.reset %}<div class="hint">Reset: {{ m.reset }}</div>{% endif %}</td>
+            <td>{{ m.address or '-' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Added Factory Logins</h2>
+    <p class="hint">A login your supplier or your own workshop sets on cameras before they are installed. Tried before the maker's.</p>
+    <div class="table-wrap" id="added" hidden>
+      <table class="table"><thead><tr><th>Maker</th><th>Username</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody></tbody></table>
+    </div>
+    <form class="form spaced" id="added-form">
+      <label>Maker
+        <select name="maker"><option value="">Any</option>{% for m in makers %}<option>{{ m.maker }}</option>{% endfor %}</select>
+      </label>
+      <div class="pair">
+        <label>Username <input name="username" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label>Password <input type="password" name="password" autocomplete="new-password"></label>
+      </div>
+      <div class="form-actions"><button class="btn" type="submit">Add Factory Login</button></div>
+    </form>
+  </section>
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/logins.js?v={{ app_version }}"></script>{% endblock %}

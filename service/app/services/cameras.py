@@ -423,21 +423,27 @@ def replace(camera_id: str, data: dict) -> Optional[dict]:
     return _change(camera_id, swap)
 
 
+def with_host(url: str, old: str, new: str) -> str:
+    """``url`` with ``new`` in place of the host ``old``; any other is kept."""
+    parts = _split_url(url)
+    if parts is None or not old:
+        return url
+    scheme, userinfo, hostport, path, query, fragment = parts
+    name, colon, port = hostport.rpartition(":")
+    if not colon or not port.isdigit():
+        name, colon, port = hostport, "", ""
+    if name.lower() != old:
+        return url
+    return _join_url(scheme, userinfo, f"{new}{colon}{port}", path, query, fragment)
+
+
 def rehost(camera_id: str, host: str) -> Optional[dict]:
     """Point a camera's addresses at ``host``, keeping ports, paths and login."""
     def move(cam: dict) -> dict:
         old = stream_host(cam)
         for field in _URL_FIELDS:
-            parts = _split_url(cam.get(field) or "")
-            if parts is None:
-                continue
-            scheme, userinfo, hostport, path, query, fragment = parts
-            name, colon, port = hostport.rpartition(":")
-            if not colon or not port.isdigit():
-                name, colon, port = hostport, "", ""
-            if old and name.lower() == old:
-                cam[field] = _join_url(scheme, userinfo, f"{host}{colon}{port}",
-                                       path, query, fragment)
+            if cam.get(field):
+                cam[field] = with_host(cam[field], old, host)
         cam["rev"] = cam.get("rev", 0) + 1
         return cam
     return _change(camera_id, move)

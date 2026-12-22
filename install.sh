@@ -43,6 +43,9 @@
 #   GLANCECAM_STREAMDECK  auto | true | false  (default: auto -- installs the
 #                          Stream Deck controller only when an Elgato deck is
 #                          attached; native mode only)
+#   GLANCECAM_CAMERA_PORT true | false         (default: true -- lets an Ethernet
+#                          port be set aside for a camera plugged straight into
+#                          this device; native mode only)
 #   GLANCECAM_SOURCE      <folder>             (install from a copy of the
 #                          repository on this machine instead of GitHub; native
 #                          mode only)
@@ -178,6 +181,7 @@ GLANCECAM_TOUCH="${GLANCECAM_TOUCH:-auto}"
 GLANCECAM_TOUCH_MATRIX="${GLANCECAM_TOUCH_MATRIX:-}"
 GLANCECAM_STREAMDECK="${GLANCECAM_STREAMDECK:-auto}"
 GLANCECAM_SOURCE="${GLANCECAM_SOURCE:-}"
+GLANCECAM_CAMERA_PORT="${GLANCECAM_CAMERA_PORT:-true}"
 ROTATION_FILE="/etc/glancecam/kiosk-rotation"
 TOUCH_RULES="/etc/udev/rules.d/99-glancecam-touch.rules"
 ASSUME_YES=0
@@ -244,6 +248,11 @@ esac
 case "$GLANCECAM_STREAMDECK" in
   auto|true|false) : ;;
   *) die "GLANCECAM_STREAMDECK must be one of: auto, true, false" ;;
+esac
+
+case "$GLANCECAM_CAMERA_PORT" in
+  true|false) : ;;
+  *) die "GLANCECAM_CAMERA_PORT must be true or false" ;;
 esac
 
 # -- root ---------------------------------------------------------------------
@@ -463,6 +472,37 @@ install_app_tree() {
   "$INSTALL_DIR/venv/bin/pip" install --upgrade pip --quiet
   "$INSTALL_DIR/venv/bin/pip" install --quiet -r "$REPO_DIR/service/requirements.txt" \
     || die "pip install failed"
+}
+
+# The camera port helper sets an Ethernet port aside for a camera plugged
+# straight into this device. It runs as root, so it is copied out of the app's
+# folder (which belongs to the glancecam account) to one only root can write.
+# Called while the freshly fetched copy still belongs to root.
+HELPER_DIR="/usr/local/lib/glancecam"
+install_camera_port() {
+  if [ "$GLANCECAM_CAMERA_PORT" = "false" ]; then
+    say "Camera port not wanted (GLANCECAM_CAMERA_PORT=false)"
+    if [ -e /etc/systemd/system/glancecam-camera-port.socket ]; then
+      [ "${GLANCECAM_SKIP_SERVICES:-0}" = "1" ] \
+        || systemctl disable --now glancecam-camera-port.socket glancecam-camera-port.service 2>/dev/null || true
+      rm -f /etc/systemd/system/glancecam-camera-port.socket \
+        /etc/systemd/system/glancecam-camera-port.service "$HELPER_DIR/camera-port"
+    fi
+    return 0
+  fi
+  say "Installing the camera port helper"
+  apt-get install -y --no-install-recommends iproute2 nftables dnsmasq-base \
+    || { warn "The camera port needs iproute2, nftables and dnsmasq-base; leaving it out"; return 0; }
+  install -d -o root -g root -m 755 "$HELPER_DIR"
+  install -o root -g root -m 755 "$REPO_DIR/scripts/pi/camera-port" "$HELPER_DIR/camera-port"
+  install -o root -g root -m 644 "$REPO_DIR/scripts/pi/glancecam-camera-port.socket" \
+    "$REPO_DIR/scripts/pi/glancecam-camera-port.service" /etc/systemd/system/
+  [ "${GLANCECAM_SKIP_SERVICES:-0}" = "1" ] && return 0
+  systemctl daemon-reload
+  # A port in use is given back here, and the next request starts the new copy.
+  systemctl stop glancecam-camera-port.service 2>/dev/null || true
+  systemctl enable glancecam-camera-port.socket
+  systemctl restart glancecam-camera-port.socket || warn "glancecam-camera-port restart failed"
 }
 
 install_core_units() {
@@ -976,6 +1016,7 @@ install_native_mode() {
   ensure_native_deps
   fetch_repo
   ensure_glancecam_user
+  install_camera_port || warn "The camera port was not set up"
   install_go2rtc
   install_app_tree
   install_core_units

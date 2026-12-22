@@ -17,6 +17,7 @@ password (to probe a device the user chose) and never returns one.
 """
 from __future__ import annotations
 
+import ipaddress
 import secrets
 
 import anyio
@@ -26,7 +27,8 @@ from fastapi.responses import JSONResponse, Response
 
 from ..config import settings
 from ..services import cameras as store
-from ..services import credentials, go2rtc, netguard, snapshots
+from ..services import credentials, go2rtc, netguard, networks, servicelog, snapshots
+from ..services.commission import known
 from ..services.discovery import homeassistant, identify, jobs, lanscan, search
 
 router = APIRouter(prefix="/api/discovery", tags=["discovery"])
@@ -44,7 +46,9 @@ def _resolve_creds(data: dict) -> tuple[str, str]:
     are used. Either way the values are used only to reach the device and are
     never echoed back.
     """
-    resolved = credentials.resolve(data.get("credential_id") or "")
+    resolved = known.login_for(data.get("log_id"), data.get("host") or data.get("url"))
+    if resolved is None:
+        resolved = credentials.resolve(data.get("credential_id") or "")
     if resolved is not None:
         return resolved
     return data.get("username") or "", data.get("password") or ""
@@ -84,11 +88,8 @@ def _saved_cameras() -> list:
 async def scan_default(request: Request):
     """The network ranges a search covers, so the page can show them."""
     client = request.client.host if request.client else ""
-    if settings.camera_networks:
-        return {"cidr": settings.camera_networks, "dockerish": False}
-    ranges = await anyio.to_thread.run_sync(lambda: lanscan.default_ranges(client))
-    return {"cidr": ", ".join(ranges),
-            "dockerish": any(lanscan.looks_dockerish(r) for r in ranges)}
+    ranges = await anyio.to_thread.run_sync(lambda: networks.chosen(client))
+    return {"cidr": ", ".join(ranges), "dockerish": not ranges}
 
 
 @router.post("/scan")
@@ -96,26 +97,27 @@ async def start_scan(request: Request):
     """Search the network for cameras. Returns ``{job_id}``, or 409 when busy."""
     data = await _payload(request)
     client = request.client.host if request.client else ""
-    default = ", ".join(await anyio.to_thread.run_sync(
-        lambda: lanscan.default_ranges(client)))
     typed = str(data.get("cidr") or "").strip()
-    cidr = typed or settings.camera_networks or default
+    listed = await anyio.to_thread.run_sync(lambda: networks.listing(client))
+    cidr = typed or ", ".join(r["cidr"] for r in listed if r["search"])
     if not cidr:
         return JSONResponse(
-            {"detail": "Could not work out which network to search. Enter a range "
-                       "like 192.168.1.0/24."}, status_code=400)
+            {"detail": "No network is chosen for the search. Enter a range like "
+                       "192.168.1.0/24, or choose one under Networks."}, status_code=400)
     try:
-        cidr = ", ".join(str(net) for net in lanscan.parse_ranges(cidr))
+        ranges = [str(net) for net in lanscan.parse_ranges(cidr)]
     except ValueError as exc:
         return JSONResponse({"detail": str(exc)}, status_code=400)
-    if typed:
-        # Kept, so cameras on a second network are found again next time.
-        keep = "" if cidr == default else cidr
-        if keep != settings.camera_networks:
+    cidr = ", ".join(ranges)
+    known_ranges = [ipaddress.ip_network(r["cidr"]) for r in listed]
+    for net in ranges if typed else ():
+        # Kept, so cameras on a second network are found again next time. Part
+        # of a listed network is a one-off look and is not.
+        if not any(ipaddress.ip_network(net).subnet_of(have) for have in known_ranges):
             try:
-                settings.save({"camera_networks": keep})
-            except OSError:
-                pass  # a read-only data folder must not stop the search
+                networks.add(net)
+            except ValueError:
+                pass  # the list is full: search it all the same
 
     def _job(report):
         found = search.run(cidr, report=report)
@@ -139,14 +141,15 @@ async def scan_status(job_id: str):
     Finished rows say which saved cameras they are, worked out on each request
     so a camera added since the search shows as saved.
     """
-    job = jobs.public(jobs.get(job_id))
+    job = jobs.public(jobs.get(job_id, "search"))
     if job is None:
         return JSONResponse({"detail": "That search has expired. Search again."},
                             status_code=404)
     if job["status"] == "done" and isinstance(job["results"], dict):
         saved = await anyio.to_thread.run_sync(_saved_cameras)
-        job["results"] = {**job["results"], "cameras": search.match_saved(
-            job["results"]["cameras"], saved)}
+        rows = search.match_saved(job["results"]["cameras"], saved)
+        log = await anyio.to_thread.run_sync(servicelog.commissioned)
+        job["results"] = {**job["results"], "cameras": search.match_commissioned(rows, log)}
     return job
 
 
@@ -161,7 +164,7 @@ async def identify_camera(request: Request):
     if await anyio.to_thread.run_sync(
             lambda: netguard.is_blocked_fetch_host(host, fail_closed=True)):
         return {"ok": False, "auth": False, "error": netguard.BLOCKED_HOST_MESSAGE}
-    username, password = _resolve_creds(data)
+    username, password = await anyio.to_thread.run_sync(lambda: _resolve_creds(data))
     result = await anyio.to_thread.run_sync(lambda: identify.identify(
         host, username, password, str(data.get("hint") or "")[:40]))
     return {**result, "host": host}
@@ -309,7 +312,7 @@ async def preview(request: Request):
     if netguard.guard_url(url, fail_closed=True):
         return JSONResponse({"ok": False, "error": netguard.BLOCKED_HOST_MESSAGE},
                             status_code=400)
-    username, password = _resolve_creds(data)
+    username, password = await anyio.to_thread.run_sync(lambda: _resolve_creds(data))
     if kind == "image":
         return await _preview_image(url, username, password)
     return await _preview_rtsp(url, username, password)

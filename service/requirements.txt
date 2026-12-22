@@ -10,3 +10,9 @@ defusedxml>=0.7
 # Optional: the LAN scan reads a snapshot's resolution with Pillow when present,
 # and degrades gracefully (no resolution) when it is not.
 pillow>=13.0
+# A new Hikvision or Dahua camera takes its first password encrypted.
+cryptography>=51
+# Opens a new Reolink camera's web port, which leaves the factory closed.
+reolink_aio>=0.25
+# Time zone rules for cameras, on systems that ship none.
+tzdata

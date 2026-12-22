@@ -63,9 +63,11 @@ HTTP_TIMEOUT = 1.5
 # packet, which the system waits a second to do.
 CONNECT_TIMEOUT = 1.5
 
-# Refuse anything larger than a /22 (1024 hosts): a bigger sweep is slow and is
-# almost never what a home user wants.
+# A network this device is on is narrowed to the /24 around it when it is larger
+# than a /22: a bigger sweep is slow and almost never what was meant.
 MAX_HOSTS = 1024
+# The most one search covers, over all of its ranges: 32 networks of the usual size.
+MAX_SEARCH = 8192
 
 
 def _image_size(data: bytes) -> Optional[list]:
@@ -317,12 +319,18 @@ def best_lan_cidr() -> Optional[str]:
         return None
 
 
+# gcam: the way to the camera port, which has its own list (cameraport.py).
 _VIRTUAL_IFACES = ("lo", "docker", "br-", "veth", "virbr", "tailscale", "wg",
-                   "tun", "tap", "cni", "flannel", "podman")
+                   "tun", "tap", "cni", "flannel", "podman", "gcam")
 
 
 def local_interfaces() -> list:
-    """``[(address, network), ...]`` for this host's real IPv4 interfaces.
+    """``[(address, network), ...]`` for this host's real IPv4 interfaces."""
+    return [(ip, net) for _name, ip, net in named_interfaces()]
+
+
+def named_interfaces() -> list:
+    """``[(name, address, network), ...]`` for the same interfaces.
 
     Linux only; an empty list elsewhere, where ``best_lan_cidr`` is used. A
     network wider than a /22 is narrowed to the /24 around the host.
@@ -348,7 +356,7 @@ def local_interfaces() -> list:
             if net.num_addresses > MAX_HOSTS:
                 net = ipaddress.ip_network(f"{ip}/24", strict=False)
             if net.num_addresses >= 4 and _searchable(net):
-                out.append((ip, str(net)))
+                out.append((name, ip, str(net)))
     return out
 
 
@@ -400,13 +408,31 @@ def parse_ranges(text: str) -> list:
             raise ValueError(f"{part[:40]} is not a private network range.")
         nets.append(net)
     nets = list(ipaddress.collapse_addresses(nets))
-    if sum(n.num_addresses for n in nets) > MAX_HOSTS:
-        raise ValueError("That is too large to search at once. "
-                         "Enter up to 1024 addresses, such as a /22.")
+    if sum(n.num_addresses for n in nets) > MAX_SEARCH:
+        raise ValueError(f"That is too large to search at once. A search covers up to "
+                         f"{MAX_SEARCH} addresses, or 32 networks the size of a /24.")
     return nets
 
 
-def scan(cidr: str, timeout: float = CONNECT_TIMEOUT, concurrency: int = 64,
+def _workers() -> int:
+    """How many hosts to ask at once.
+
+    Each takes one socket per port, and a service starts with room for 1024
+    open files, so that is raised first where the system allows it.
+    """
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft < 4096:
+            want = 4096 if hard == resource.RLIM_INFINITY else min(4096, hard)
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+            soft = want
+    except (ImportError, OSError, ValueError):
+        return 64
+    return 160 if soft >= 4096 else 64
+
+
+def scan(cidr: str, timeout: float = CONNECT_TIMEOUT, concurrency: int = 0,
          fetch: Optional[Callable] = None,
          report: Optional[Callable[[int, int], None]] = None) -> dict:
     """Scan one or more network ranges for IP cameras.
@@ -435,7 +461,7 @@ def scan(cidr: str, timeout: float = CONNECT_TIMEOUT, concurrency: int = 64,
 
     cameras: list[dict] = []
     done = 0
-    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
+    with ThreadPoolExecutor(max_workers=concurrency or _workers()) as pool:
         for result in pool.map(_safe, hosts):
             done += 1
             if report and (done % 16 == 0 or done == total):

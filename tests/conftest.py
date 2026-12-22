@@ -37,4 +37,10 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(cred_store, "_store_path", None)
     monkeypatch.setattr(layout_store, "_store", None)
     monkeypatch.setattr(layout_store, "_store_path", None)
+    from app.services import networks, servicelog
+    from app.services.commission import factory, profiles
+    for store in (networks, servicelog, factory, profiles):
+        monkeypatch.setattr(store, "_store", None)
+        monkeypatch.setattr(store, "_store_path", None)
+    monkeypatch.setattr(factory, "_tries", {})
     return tmp_path

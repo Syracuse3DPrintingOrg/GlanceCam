@@ -1,0 +1,640 @@
+{
+ "checked": "2026-12-22",
+ "makers": [
+  {
+   "maker": "Hikvision",
+   "also": [
+    "HiLook",
+    "HiWatch",
+    "Hangzhou Hikvision"
+   ],
+   "logins": [
+    {
+     "username": "admin",
+     "password": "12345",
+     "note": "Firmware 5.2.0 and earlier",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Activate the camera with a first password: here, on its web page, or in SADP.",
+   "address": "192.168.1.64",
+   "password_rules": "8 to 16 characters of at least two kinds.",
+   "note": "From firmware 5.3.0 there is no factory login. Older units answer at 192.0.0.64.",
+   "source": "https://supportusa.hikvision.com/support/solutions/articles/17000129931-i-have-a-older-hikvision-camera-on-firmware-5-2-0-after-defaulting-the-cameras-i-can-t-seem-to-be-a"
+  },
+  {
+   "maker": "Dahua",
+   "also": [
+    "Dahua Technology",
+    "IC Realtime",
+    "Intelbras"
+   ],
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "Before about 2017",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Initialise the camera with a first password: here, on its web page, or in ConfigTool.",
+   "address": "192.168.1.108",
+   "password_rules": "8 to 32 characters of at least two kinds, without ' \" ; : &.",
+   "note": "Newer cameras have no factory login.",
+   "source": "https://www.dahuasecurity.com/about-dahua/news-events/notice/initialization-and-password-reset-for-networking-cameras-v1"
+  },
+  {
+   "maker": "Amcrest",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "The camera asks for a new password at the first login.",
+   "address": "DHCP, or 192.168.1.108",
+   "password_rules": "8 to 32 characters.",
+   "source": "https://s3.amazonaws.com/amcrest-files/Documentation/IP8M-2493E+User+Manual.pdf"
+  },
+  {
+   "maker": "Lorex",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Newer firmware asks for a new password at the first login.",
+   "address": "192.168.1.108",
+   "source": "https://www.lorex.com/blogs/help/resetting-passwords-on-ip-cameras"
+  },
+  {
+   "maker": "Axis",
+   "also": [
+    "Axis Communications"
+   ],
+   "logins": [
+    {
+     "username": "root",
+     "password": "pass",
+     "note": "Before AXIS OS 5.51.6, 6.50.4, 8.40.3 or 9.40.1",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Create the first account: here, on the web page, or in AXIS Device Manager.",
+   "address": "DHCP, or 192.168.0.90 (169.254.x.x from AXIS OS 12)",
+   "password_rules": "Up to 64 characters. From AXIS OS 13: 15 characters, or 12 with upper and lower case, a number and a symbol.",
+   "reset": "Hold the control button for 15 to 30 seconds at power-on, until the light is amber.",
+   "note": "Newer cameras have no factory login.",
+   "source": "https://help.axis.com/en-us/axis-os-knowledge-base"
+  },
+  {
+   "maker": "Hanwha",
+   "also": [
+    "Samsung Techwin",
+    "Samsung",
+    "Wisenet",
+    "Hanwha Techwin",
+    "Hanwha Vision"
+   ],
+   "logins": [
+    {
+     "username": "admin",
+     "password": "4321",
+     "note": "Old Samsung models",
+     "confirmed": false
+    },
+    {
+     "username": "admin",
+     "password": "1111111",
+     "note": "Old Samsung models",
+     "confirmed": false
+    }
+   ],
+   "first_use": "Set a password on the camera's web page.",
+   "address": "DHCP, or 192.168.1.100",
+   "password_rules": "8 or 9 characters of three kinds, or 10 to 15 of two kinds.",
+   "reset": "Hold the reset button for about 5 seconds.",
+   "note": "No factory login since about 2016.",
+   "source": "https://www.hanwhavision.com/wp-content/uploads/2021/10/IPCameraNetwork_Hardening_Guide_En_20230418.pdf"
+  },
+  {
+   "maker": "Bosch",
+   "also": [
+    "Bosch Security Systems",
+    "Keenfinity"
+   ],
+   "logins": [
+    {
+     "username": "service",
+     "password": "",
+     "note": "Before firmware 6.40",
+     "confirmed": true
+    },
+    {
+     "username": "service",
+     "password": "service",
+     "note": "",
+     "confirmed": false
+    }
+   ],
+   "first_use": "Set the service password on the web page or in Configuration Manager.",
+   "address": "DHCP, or 169.254.x.x (192.168.0.1 on old models)",
+   "password_rules": "8 to 19 characters with upper and lower case, a number and a symbol, without @ & < > : +.",
+   "note": "From firmware 6.40 there is no factory login.",
+   "source": "https://knowledge.keenfinity-group.com/video-systems/article/is-there-a-default-password-for-inteox-cameras"
+  },
+  {
+   "maker": "i-PRO",
+   "also": [
+    "Panasonic",
+    "Panasonic i-PRO"
+   ],
+   "logins": [
+    {
+     "username": "admin",
+     "password": "12345",
+     "note": "Older Panasonic models",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Register an administrator on the web page.",
+   "address": "DHCP, or 192.168.0.10",
+   "password_rules": "8 to 32 characters of three kinds, without the username.",
+   "note": "Current cameras have no factory login.",
+   "source": "https://i-pro.com/products_and_solutions/en/surveillance/maintenance/usermanual_en-1/UserManual_en/manual-16.html"
+  },
+  {
+   "maker": "Sony",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Change the password on the web page.",
+   "address": "192.168.0.100",
+   "source": "https://netcamcenter.com/media/documents/User-Guide-Sony-camera.pdf"
+  },
+  {
+   "maker": "Uniview",
+   "also": [
+    "UNV",
+    "Zhejiang Uniview"
+   ],
+   "logins": [
+    {
+     "username": "admin",
+     "password": "123456",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "The camera asks for a strong password at the first login.",
+   "address": "DHCP, or 192.168.1.13",
+   "password_rules": "9 to 32 characters with digits, letters and symbols.",
+   "reset": "Hold RST for about 15 seconds, within 10 minutes of power-on.",
+   "source": "https://global.uniview.com/es/res/202212/06/20221206_1863447_Network%20Cameras%20User%20Manual-V3.00_829193_268806_0.pdf"
+  },
+  {
+   "maker": "Vivotek",
+   "logins": [
+    {
+     "username": "root",
+     "password": "",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Newer models ask for a password at the first login.",
+   "address": "192.168.0.99",
+   "password_rules": "Letters and digits.",
+   "source": "https://manualshive.com/en/manual/vivotek/fd9369/1040561?page=16"
+  },
+  {
+   "maker": "Avigilon",
+   "logins": [
+    {
+     "username": "administrator",
+     "password": "",
+     "note": "Made before 2020",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Create an administrator on the web page.",
+   "address": "DHCP, or 169.254.x.x",
+   "note": "Newer cameras have no factory login.",
+   "source": "https://www.avigilon.com/fs/documents/avigilon-camera-web-interface-user-guide-en.pdf"
+  },
+  {
+   "maker": "Pelco",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "Sarix Pro and Spectra IV",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Newer models: create an account on the web page.",
+   "address": "DHCP, or 192.168.0.20",
+   "password_rules": "Sarix Value 2: at least 12 characters with upper and lower case, a number and a symbol.",
+   "source": "https://media.pelco.com/wp-content/uploads/2020/04/13190047/C2298M_Sarix-Pro_IWP_Users_rebrand.pdf"
+  },
+  {
+   "maker": "Mobotix",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "meinsm",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "The camera asks for a new password from firmware 5.1.",
+   "address": "DHCP, and a fixed 10.x.x.x address printed on the camera",
+   "note": "Its hardware reset does not reset the password.",
+   "source": "https://www.mobotix.com/sites/default/files/2025-12/Mx_QI_M73_V8.25_EN.pdf"
+  },
+  {
+   "maker": "ACTi",
+   "logins": [
+    {
+     "username": "Admin",
+     "password": "123456",
+     "note": "",
+     "confirmed": true
+    },
+    {
+     "username": "admin",
+     "password": "123456",
+     "note": "",
+     "confirmed": false
+    }
+   ],
+   "first_use": "Change the password on the web page.",
+   "address": "192.168.0.100",
+   "source": "https://www.manualsdir.com/manuals/793180/acti-i51.html?page=28"
+  },
+  {
+   "maker": "GeoVision",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "Older models",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Newer models: create the login in GV-IP Device Utility.",
+   "address": "DHCP, or 192.168.0.10",
+   "source": "https://s3.amazonaws.com/geovision_downloads/Manual/Device-Utility/GV-IP_Device_Utility_Guide.pdf"
+  },
+  {
+   "maker": "Arecont Vision",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "",
+     "note": "Firmware 65215 and earlier",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Set a password on the web page.",
+   "address": "DHCP, or 192.168.1.13",
+   "source": "https://support.arecontvision.com/hc/en-us/articles/1500012206781-Default-Passwords-for-Arecont-Vision-Cameras"
+  },
+  {
+   "maker": "Milesight",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "ms1234",
+     "note": "Older models",
+     "confirmed": false
+    }
+   ],
+   "first_use": "Activate on the web page or in Smart Tools.",
+   "address": "192.168.5.190",
+   "password_rules": "8 to 32 characters with a number and a letter.",
+   "note": "Current cameras have no factory login.",
+   "source": "https://milesight.com/support/download/document-center/ipc-series/ai/en/user-manual/assign-an-ip-address-via-browser.html"
+  },
+  {
+   "maker": "Tiandy",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "1111",
+     "note": "Older models",
+     "confirmed": false
+    }
+   ],
+   "first_use": "Newer models: activate with a first password.",
+   "address": "192.168.1.2",
+   "source": "https://www.ertech.co.uk/tiandy-password-reset/"
+  },
+  {
+   "maker": "TVT",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "123456",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Some models are activated on the web page or in IP-Tool.",
+   "address": "192.168.226.201",
+   "source": "https://manualshive.com/en/manual/tvt/td-9545a3b-pa/1183684?page=2"
+  },
+  {
+   "maker": "Sunell",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "Older models",
+     "confirmed": false
+    }
+   ],
+   "first_use": "Create a password on the web page.",
+   "address": "DHCP, or 192.168.0.120",
+   "reset": "Hold the reset button for about 15 seconds.",
+   "source": "https://www.sunellsecurity.com/resources/file/SN-IPRxxxxKExx_Bullet_Network_Camera_Quick_Setup_Guide_Web5.0_V1.0.pdf"
+  },
+  {
+   "maker": "Reolink",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Set a password here, or in the Reolink app.",
+   "address": "DHCP",
+   "password_rules": "6 to 31 characters.",
+   "reset": "Hold the reset button for about 10 seconds.",
+   "note": "Its web and video ports are off until they are turned on.",
+   "source": "https://support.reolink.com/articles/900000603563/"
+  },
+  {
+   "maker": "Foscam",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "The camera asks for a new username and password.",
+   "address": "DHCP",
+   "reset": "Hold the reset button for about 30 seconds.",
+   "source": "https://www.foscam.com/faqs/view.html?id=13"
+  },
+  {
+   "maker": "TP-Link VIGI",
+   "also": [
+    "VIGI"
+   ],
+   "logins": [],
+   "first_use": "Activate on the web page, in the VIGI app or in the VIGI Config Tool.",
+   "address": "DHCP, or 192.168.0.60",
+   "note": "The username is always admin.",
+   "source": "https://www.tp-link.com/id/support/faq/4933"
+  },
+  {
+   "maker": "TP-Link Tapo",
+   "also": [
+    "Tapo",
+    "TP-Link"
+   ],
+   "logins": [],
+   "first_use": "Set up in the Tapo app, then create a camera account there for RTSP and ONVIF.",
+   "address": "DHCP",
+   "password_rules": "Camera account: 6 to 32 characters.",
+   "reset": "Hold the reset button for 5 seconds, until the light blinks red.",
+   "source": "https://www.tp-link.com/us/support/faq/2680/"
+  },
+  {
+   "maker": "Ubiquiti UniFi Protect",
+   "also": [
+    "Ubiquiti",
+    "UniFi",
+    "Ubiquiti Networks"
+   ],
+   "logins": [],
+   "first_use": "Adopt in UniFi Protect.",
+   "address": "DHCP",
+   "source": "https://help.ui.com/hc/en-us/articles/27878858632599"
+  },
+  {
+   "maker": "D-Link",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "The setup wizard asks for a password.",
+   "address": "DHCP, or 192.168.0.20",
+   "reset": "Hold the reset button for 10 seconds.",
+   "source": "https://ftp.dlink.de/dcs/dcs-4602EV/documentation/DCS-4602EV_qig_revb_QIG_multi.pdf"
+  },
+  {
+   "maker": "TRENDnet",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "Older models",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Set the password on the web page.",
+   "address": "DHCP, or 192.168.10.30",
+   "password_rules": "8 to 16 letters, digits and ! @ # $.",
+   "reset": "Hold the reset button for more than 10 seconds while switching the camera on.",
+   "source": "https://downloads.trendnet.com/TV-IP1314PI/manual/UG_TV-IP1314PI_(v1.0R).pdf"
+  },
+  {
+   "maker": "Swann",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "12345",
+     "note": "Recorders",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Set up through the recorder.",
+   "source": "https://www.laptopsdirect.co.uk/pdf/SWNVK-47082H-Manual.pdf"
+  },
+  {
+   "maker": "Annke",
+   "logins": [],
+   "first_use": "Set a password at first use.",
+   "address": "192.168.1.64",
+   "note": "Built on Hikvision cameras.",
+   "source": "https://www.videoexpertsgroup.com/glossary/annke-default-ip-username-password"
+  },
+  {
+   "maker": "EZVIZ",
+   "logins": [],
+   "first_use": "Set up in the EZVIZ app.",
+   "address": "DHCP",
+   "note": "Username admin; the password is the 6-letter verification code on the camera's label.",
+   "source": "https://support.ezviz.com/faq/article/What-to-do-if-the-app-says-Incorrect-username-or-Password-when-using-the-LAN-Live-View-feature"
+  },
+  {
+   "maker": "Honeywell",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "1234",
+     "note": "Performance and 30 Series",
+     "confirmed": true
+    }
+   ],
+   "first_use": "60 Series: create an account at the first login.",
+   "address": "DHCP",
+   "password_rules": "60 Series: at least 8 characters with upper and lower case, a number and a symbol.",
+   "source": "https://prod-edam.honeywell.com/content/dam/honeywell-edam/hbt/en-us/documents/manuals-and-guides/installation-guides/60-Series-Configuration-Guide.pdf"
+  },
+  {
+   "maker": "Grandstream",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "GXV models",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Log in on the web page and change the password.",
+   "address": "DHCP, or 192.168.1.168",
+   "note": "GSC models have a random password on their label.",
+   "source": "https://documentation.grandstream.com/knowledge-base/gsc36xx-user-manual/"
+  },
+  {
+   "maker": "Speco",
+   "also": [
+    "Speco Technologies"
+   ],
+   "logins": [
+    {
+     "username": "admin",
+     "password": "1234",
+     "note": "Blue and older models",
+     "confirmed": true
+    },
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "Silver models",
+     "confirmed": true
+    },
+    {
+     "username": "admin",
+     "password": "123456",
+     "note": "O4T4F and O8T4F",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Change the password on the web page.",
+   "address": "DHCP, or 192.168.0.123",
+   "reset": "Hold the reset button for 10 seconds.",
+   "source": "https://info.specotech.com/default-password-for-speco-ip-cameras"
+  },
+  {
+   "maker": "Illustra",
+   "also": [
+    "American Dynamics"
+   ],
+   "logins": [
+    {
+     "username": "admin",
+     "password": "admin",
+     "note": "Flex and Edge",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Newer models: create a Host ID and choose a security mode on the web page.",
+   "address": "DHCP, or 192.168.1.168",
+   "source": "https://www.manualslib.com/manual/1313838/Illustra-Flex.html?page=24"
+  },
+  {
+   "maker": "March Networks",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "",
+     "note": "",
+     "confirmed": false
+    }
+   ],
+   "first_use": "Change the password on the web page.",
+   "source": "https://support.chekt.com/portal/en/kb/articles/known-default-username-and-passwords"
+  },
+  {
+   "maker": "Verkada",
+   "logins": [],
+   "first_use": "Add the camera in Verkada Command. It has no local login.",
+   "address": "DHCP",
+   "source": "https://help.verkada.com/verkada-cameras/configuration-and-setup/add-a-device-to-your-command-organization"
+  },
+  {
+   "maker": "Wyze",
+   "logins": [],
+   "first_use": "Set up in the Wyze app. It has no local login.",
+   "address": "DHCP",
+   "reset": "Hold the setup button for 10 seconds.",
+   "source": "https://support.wyze.com/hc/en-us/articles/360031484511"
+  },
+  {
+   "maker": "Xiongmai",
+   "also": [
+    "XM",
+    "XMEye",
+    "Sofia"
+   ],
+   "logins": [
+    {
+     "username": "admin",
+     "password": "",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Set a password on the web page or in the maker's app.",
+   "note": "Sold under many names. Keep these cameras off the internet.",
+   "source": "https://sec-consult.com/en/blog/advisories/vulnerabilities-xiongmai-ip-cameras-nvrs-dvrs-cve-2018-17915-cve-2018-17917-cve-2018-17919"
+  },
+  {
+   "maker": "INSTAR",
+   "logins": [
+    {
+     "username": "admin",
+     "password": "instar",
+     "note": "",
+     "confirmed": true
+    }
+   ],
+   "first_use": "Change the password on the web page.",
+   "address": "DHCP",
+   "reset": "Hold the reset button for 15 to 20 seconds with the power on and the network cable out.",
+   "source": "https://wiki.instar.com/en/Quick_Installation/First_Steps"
+  }
+ ]
+}

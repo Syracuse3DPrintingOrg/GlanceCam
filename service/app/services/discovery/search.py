@@ -12,15 +12,22 @@ import socket
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 
-from . import lanscan, neighbors, onvif
+from . import announce, lanscan, neighbors, onvif
 
 # How sure a row is. "camera" answered like one; "possible" only wants a login
-# or serves a relay; "nostream" is made by a camera maker and offers nothing.
-CAMERA, POSSIBLE, NO_STREAM = "camera", "possible", "nostream"
+# or serves a relay; "nostream" is made by a camera maker and offers nothing;
+# "outside" announced itself from an address this network cannot reach.
+CAMERA, POSSIBLE, NO_STREAM, OUTSIDE = "camera", "possible", "nostream", "outside"
 
 
-def merge(scanned: list, announced: list, macs: dict, nets: list) -> list:
-    """One row per address from the three sources. Pure."""
+def merge(scanned: list, announced: list, macs: dict, nets: list,
+          vendor: list = (), local: list = ()) -> list:
+    """One row per device from every source. Pure.
+
+    ``vendor`` are the makers' own announcements (announce.py) and ``local`` the
+    networks this host is on: a camera that announces an address in none of them
+    cannot be reached, and gets a row of its own.
+    """
     rows: dict[str, dict] = {}
     for found in scanned:
         ports = found.get("ports") or []
@@ -56,24 +63,48 @@ def merge(scanned: list, announced: list, macs: dict, nets: list) -> list:
             rows[ip] = {"ip": ip, "name": "", "model": "", "brand": maker,
                         "brand_hint": "", "ports": [], "xaddr": "",
                         "mac": mac, "kind": NO_STREAM}
-    for row in rows.values():
-        row.setdefault("mac", "")
-    return sorted(rows.values(), key=lambda r: ipaddress.ip_address(r["ip"]))
+    sharing: dict[str, set] = {}
+    for dev in vendor:
+        sharing.setdefault(dev["ip"], set()).add(dev["mac"])
+    outside = []
+    for dev in vendor:
+        ip = dev["ip"]
+        extra = {k: dev.get(k) or "" for k in ("model", "serial", "firmware", "state")}
+        if ip in rows or any(ipaddress.ip_address(ip) in net for net in (*local, *nets)):
+            row = rows.setdefault(ip, {"ip": ip, "name": "", "brand": "", "brand_hint": "",
+                                       "ports": [], "xaddr": "", "model": ""})
+            row.update({k: v for k, v in extra.items() if v}, kind=CAMERA)
+            row["brand"] = row["brand"] or dev["maker"]
+            row["mac"] = row.get("mac") or dev["mac"]
+            row["sharing"] = len(sharing[ip])
+        else:
+            outside.append({"ip": ip, "name": "", "brand": dev["maker"], "brand_hint": "",
+                            "ports": [], "xaddr": "", "mac": dev["mac"], "kind": OUTSIDE,
+                            "sharing": len(sharing[ip]), **extra})
+    out = []
+    for row in [*rows.values(), *outside]:
+        out.append({"mac": "", "state": "", "serial": "", "firmware": "", "sharing": 1, **row})
+    return sorted(out, key=lambda r: (r["kind"] == OUTSIDE, ipaddress.ip_address(r["ip"]),
+                                      r["mac"]))
 
 
 def run(ranges: str, report: Optional[Callable[[int, int], None]] = None) -> dict:
     """Search ``ranges``. Raises ValueError when they cannot be read."""
     nets = lanscan.parse_ranges(ranges)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        announced = pool.submit(
-            onvif.ws_discovery, 4.0, [ip for ip, _net in lanscan.local_interfaces()])
+    interfaces = lanscan.local_interfaces()
+    here = [ip for ip, _net in interfaces]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        announced = pool.submit(onvif.ws_discovery, 4.0, here)
+        vendor = pool.submit(announce.listen, here)
         scanned = lanscan.scan(ranges, report=report)
         if scanned.get("error"):
             raise ValueError(scanned["error"])
         devices = [d for d in announced.result()
                    if _private(d.get("ip") or "")]
-    return {"cameras": merge(scanned["cameras"], devices, neighbors.table(), nets),
-            "scanned": scanned["scanned"]}
+    local = [ipaddress.ip_network(net) for _ip, net in interfaces]
+    return {"cameras": merge(scanned["cameras"], devices, neighbors.table(), nets,
+                             vendor.result(), local),
+            "scanned": scanned["scanned"], "networks": [str(n) for n in nets]}
 
 
 def _private(ip: str) -> bool:
@@ -97,6 +128,20 @@ def host_ip(host: str) -> str:
         return ""
 
 
+def match_commissioned(rows: list, log: dict) -> list:
+    """Mark devices this GlanceCam commissioned, by MAC. Pure.
+
+    ``log`` is ``{mac: service log entry}``. Their login is known, so they can be
+    added without typing it.
+    """
+    out = []
+    for row in rows:
+        done = log.get(row["mac"]) if row["mac"] else None
+        out.append({**row, "commissioned": {"id": done["id"], "name": done.get("name") or ""}
+                    if done else None})
+    return out
+
+
 def match_saved(rows: list, saved: list) -> list:
     """Say which saved cameras each row is. Pure.
 
@@ -111,7 +156,11 @@ def match_saved(rows: list, saved: list) -> list:
         for cam in saved:
             entry = {"id": cam["id"], "name": cam["name"]}
             known = bool(row["mac"] and cam.get("mac"))
-            if cam.get("ip") == row["ip"]:
+            if row.get("kind") == OUTSIDE:
+                # Its address means nothing here; only the device itself counts.
+                if known and cam["mac"] == row["mac"]:
+                    row["cameras"].append(entry)
+            elif cam.get("ip") == row["ip"]:
                 same = not known or cam["mac"] == row["mac"]
                 row["cameras" if same else "replaced"].append(entry)
             elif known and cam["mac"] == row["mac"]:

@@ -1,0 +1,42 @@
+{% extends "shell.html" %}
+{% block title %}Networks - {{ app_name }}{% endblock %}
+{% block crumb %}Service / Networks{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Networks</h1>
+    <p class="hint">The network ranges a camera search covers. Networks this device is on are listed by themselves.</p>
+  </div>
+  <div class="actions"><a class="btn" href="/cameras/add">Search for Cameras</a></div>
+</div>
+<div class="stack">
+  <div class="table-wrap wide-fields" id="networks">
+    <table class="table">
+      <thead><tr><th>Search</th><th>Network</th><th>Name</th><th>Connection</th><th>Cameras</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div class="empty" id="no-networks" hidden>No networks. Add the range your cameras are on.</div>
+  <section class="card">
+    <h2>Find Networks</h2>
+    <p class="hint">Asks the usual router addresses across the private ranges, to find networks behind your router such as a camera VLAN. Takes about half a minute.</p>
+    <div class="form-actions"><button class="btn btn-primary" type="button" id="find">Find Networks</button></div>
+    <p class="hint" id="find-status" role="status"></p>
+    <div class="table-wrap" id="found" hidden>
+      <table class="table"><thead><tr><th>Network</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Add Network</h2>
+    <form class="form" id="add-form">
+      <div class="pair">
+        <label>Range <input name="cidr" class="mono" required autocomplete="off" spellcheck="false" placeholder="10.0.20.0/24"></label>
+        <label>Name <input name="name" maxlength="80" placeholder="Camera VLAN"></label>
+      </div>
+      <div class="alert alert-danger" id="add-error" role="alert" hidden></div>
+      <div class="form-actions"><button class="btn" type="submit">Add Network</button></div>
+    </form>
+  </section>
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/networks.js?v={{ app_version }}"></script>{% endblock %}

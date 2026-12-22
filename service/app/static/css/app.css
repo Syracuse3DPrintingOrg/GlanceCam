@@ -44,6 +44,30 @@
 .shot-large { width: 100%; margin-bottom: 1rem; }
 .shot-missing { background: var(--muted); }
 
+/* ---- Service tools --------------------------------------------------- */
+
+/* Fields inside a form that also holds tables. */
+.fields { display: grid; gap: 0.875rem; max-width: 40rem; }
+#pick, #nothing { margin-top: 0.875rem; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.375rem; }
+.steps li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0.625rem; align-items: start; }
+.steps .badge { justify-self: start; }
+.run + .run { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.run-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.625rem; }
+.checks td:first-child { width: 6.5rem; }
+.checks td { vertical-align: top; }
+#pick-table td { vertical-align: middle; }
+#pick-table input:not([type="checkbox"]), .wide-fields input:not([type="checkbox"]) { min-width: 9rem; }
+.table td .hint { margin: 0.125rem 0 0; }
+#progress, #report { scroll-margin-top: calc(var(--header-height) + 1rem); }
+
+/* A report on paper is the report: no menu, no buttons. */
+@media print {
+  .app { display: block; }
+  .app-sidebar, .app-header, .actions, .no-print, .toast { display: none !important; }
+  .table-wrap { overflow: visible; }
+}
+
 /* ---- Layout builder -------------------------------------------------- */
 
 .steppers { gap: 1.5rem; }
@@ -146,7 +170,10 @@
 
 /* ---- Live View ------------------------------------------------------- */
 
-.wall { height: 100dvh; overflow: hidden; background: var(--wall); color: var(--wall-ink); }
+/* body.wall, not .wall: some finishes paint the page through an attribute on
+   <html>, which would otherwise win and leave white words on a light page. */
+.wall { height: 100dvh; overflow: hidden; color: var(--wall-ink); }
+html body.wall { background: var(--wall); }
 
 /* Edge to edge. grid.js sets --gc-cols and --gc-rows from the layout math so
    tiles are the largest size that fits every visible camera. */

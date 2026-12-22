@@ -88,4 +88,13 @@
     } else if (!board.hidden && !board.contains(target)) close();
   });
   document.addEventListener('submit', () => { if (!board.hidden) close(); }, true);
+
+  // The DDT launcher brings a keyboard of its own to every page it shows, and
+  // marks the page while that is open. Two would cover the field.
+  new MutationObserver(() => {
+    if (!document.documentElement.hasAttribute('data-ddt-keyboard')) return;
+    board.remove();
+    board.hidden = true;
+    document.body.style.paddingBottom = '';
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-ddt-keyboard'] });
 })();

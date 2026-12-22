@@ -1,0 +1,52 @@
+{% extends "shell.html" %}
+{% block title %}Diagnostics - {{ app_name }}{% endblock %}
+{% block crumb %}Service / Diagnostics{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Diagnostics</h1>
+    <p class="hint">Checks a camera's connection, clock, login, streams and open doors, and says what to do about each.</p>
+  </div>
+</div>
+<div class="stack">
+  <form class="card no-print" id="diagnose-form">
+    <div class="fields">
+      <label>Camera
+        <select name="camera_id">
+          {% for c in cameras %}<option value="{{ c.id }}">{{ c.name }} ({{ c.host }})</option>{% endfor %}
+          <option value="">Another address</option>
+        </select>
+      </label>
+      <div id="other"{% if cameras %} hidden{% endif %}>
+        <div class="fields">
+          <label>Address <input name="host" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="192.168.1.64"></label>
+          {# No login is chosen beforehand: on a strange camera it would be a failed attempt. #}
+          {% set cam = {'id': ''} %}{% include "_login_fields.html" %}
+          <p class="hint">Without a login, only what the camera shows to anyone is checked.</p>
+          <label class="check"><input type="checkbox" name="self_signed" checked> Accept a self-signed certificate</label>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" name="try_factory"> Also check that the factory login is refused</label>
+      <p class="hint">Uses up to three login attempts on the camera.</p>
+      <div class="alert alert-danger" id="diagnose-error" role="alert" hidden></div>
+      <div class="form-actions"><button class="btn btn-primary" type="submit">Run Diagnostics</button></div>
+    </div>
+  </form>
+  <section class="card" id="report" hidden>
+    <div class="card-header">
+      <h2 id="report-title"></h2>
+      <div class="actions">
+        <button class="btn btn-sm" type="button" id="copy-report" hidden>Copy Report</button>
+        <button class="btn btn-sm" type="button" id="print-report" hidden>Print</button>
+        <details class="confirm" id="restart-box" hidden><summary class="btn btn-sm">Restart Camera</summary><button class="btn btn-sm btn-danger" type="button" id="restart">Restart Now</button></details>
+      </div>
+    </div>
+    <dl class="facts" id="report-facts"></dl>
+    <div class="table-wrap spaced">
+      <table class="table checks"><thead><tr><th>Result</th><th>Check</th><th>Found</th></tr></thead><tbody id="report-lines"></tbody></table>
+    </div>
+    <p class="hint" id="report-status" role="status"></p>
+  </section>
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/diagnostics.js?v={{ app_version }}"></script>{% endblock %}

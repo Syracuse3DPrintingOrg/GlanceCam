@@ -1,0 +1,39 @@
+[Unit]
+Description=GlanceCam camera port helper
+Requires=glancecam-camera-port.socket
+After=glancecam-camera-port.socket
+
+[Service]
+Type=simple
+# Started by the first request and gone a minute after the last one. It runs as
+# root because it moves a network port, from a file only root can write.
+ExecStart=/usr/bin/python3 -I /usr/local/lib/glancecam/camera-port serve
+# Everything it started ends with it, which gives the port back.
+KillMode=control-group
+TimeoutStopSec=15
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+MemoryMax=128M
+NoNewPrivileges=true
+# Root in name, with these rights and no others: move and configure network
+# ports, read raw frames, answer on the DHCP port, and let the DHCP server drop
+# to its own account and be stopped again.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_KILL
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=net
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+# ProtectKernelTunables stays off: forwarding is switched on inside the port's
+# own namespace, through /proc/sys.

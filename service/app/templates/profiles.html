@@ -1,0 +1,79 @@
+{% extends "shell.html" %}
+{% block title %}Profiles - {{ app_name }}{% endblock %}
+{% block crumb %}Service / Commissioning / Profiles{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Commissioning</h1>
+    <p class="hint">A profile holds what every camera on a job gets: its login, clock, accounts and address.</p>
+  </div>
+</div>
+<nav class="tabs" aria-label="Commissioning">
+  <a href="/commissioning">Cameras</a><a href="/profiles" aria-current="page">Profiles</a>
+</nav>
+<div class="stack">
+  <div class="table-wrap" id="profiles" hidden>
+    <table class="table">
+      <thead><tr><th>Name</th><th>Address</th><th>Clock</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <section class="card">
+    <h2 id="form-title">New Profile</h2>
+    {% if not logins %}
+    <div class="empty">No saved logins. A profile gives cameras a login saved on this device.<br><a class="btn" href="/logins">Add Login</a></div>
+    {% endif %}
+    <form class="form" id="profile-form"{% if not logins %} hidden{% endif %}>
+      <label>Name <input name="name" maxlength="80" required placeholder="Harbour office"></label>
+      <h3>Logins</h3>
+      <label>Administrator login
+        <select name="login_id" required>
+          <option value="">Choose</option>
+          {% for l in logins %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}
+        </select>
+        <span class="hint">Its password replaces the factory password. The camera keeps its own administrator name, such as admin or root.</span>
+      </label>
+      <label>Viewer login
+        <select name="viewer_id">
+          <option value="">None</option>
+          {% for l in logins %}<option value="{{ l.id }}">{{ l.name }} ({{ l.username }})</option>{% endfor %}
+        </select>
+        <span class="hint">An extra account that can watch and change nothing. Live View uses it.</span>
+      </label>
+      <h3>Clock</h3>
+      <div class="pair">
+        <label>Time server <input name="ntp" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="pool.ntp.org"></label>
+        <label>Time zone <input name="zone" list="zones" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="America/New_York"></label>
+      </div>
+      <datalist id="zones"></datalist>
+      <h3>Services</h3>
+      <label class="check"><input type="checkbox" name="streams" checked> Turn on RTSP and ONVIF</label>
+      <label class="check"><input type="checkbox" name="close_services" checked> Turn off cloud access, UPnP, Telnet and SSH</label>
+      <label class="check"><input type="checkbox" name="self_signed" checked> Accept self-signed certificates</label>
+      <p class="hint">New cameras have no other kind of certificate.</p>
+      <label class="check"><input type="checkbox" name="live" checked> Add to Live View</label>
+      <h3>Address</h3>
+      <label>New address
+        <select name="addressing">
+          <option value="keep">Leave as it is</option>
+          <option value="dhcp">Automatic (DHCP)</option>
+          <option value="static">Fixed</option>
+        </select>
+      </label>
+      <div class="pair" data-fixed hidden>
+        <label>First address <input name="first" class="mono" autocomplete="off" inputmode="decimal" placeholder="192.168.1.101"></label>
+        <label>Network size <input name="prefix" type="number" min="8" max="30" value="24"></label>
+        <label>Gateway <input name="gateway" class="mono" autocomplete="off" inputmode="decimal" placeholder="192.168.1.1"></label>
+        <label>DNS server <input name="dns" class="mono" autocomplete="off" inputmode="decimal" placeholder="192.168.1.1"></label>
+      </div>
+      <p class="hint" data-fixed hidden>Each camera gets the next free address from the first one on.</p>
+      <div class="alert alert-danger" id="profile-error" role="alert" hidden></div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">Save Profile</button>
+        <button class="btn" type="reset" id="cancel-edit" hidden>Cancel</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/profiles.js?v={{ app_version }}"></script>{% endblock %}

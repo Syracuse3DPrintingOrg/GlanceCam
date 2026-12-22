@@ -74,3 +74,20 @@ def test_clean_host():
     assert identify.clean_host(" http://admin:pw@192.168.1.9:80/x ") == "192.168.1.9"
     assert identify.clean_host("cam.local") == "cam.local"
     assert identify.clean_host("") == ""
+
+
+def test_a_reolink_camera_without_onvif_gives_its_channels(monkeypatch):
+    # With the maker's own proposals, not a shortened copy: their fields once
+    # clashed with the channel's.
+    from app.services.discovery import identify, lanscan, neighbors, onvif, reolink
+    monkeypatch.setattr(lanscan, "_open_ports", lambda ip, t: [80, 443, 554])
+    monkeypatch.setattr(neighbors, "mac_of", lambda ip: "ec:71:db:00:00:01")
+    monkeypatch.setattr(onvif, "find_service", lambda *a: "")
+    monkeypatch.setattr(reolink, "probe", lambda host, user, pw: {
+        "ok": True, "device": {"model": "Duo 2 PoE"},
+        "proposals": reolink.build_proposals(host, [{"channel": 0}], {"model": "Duo 2 PoE"})})
+    got = identify.identify("10.0.0.9", "admin", "pw")
+    assert got["ok"] and got["model"] == "Duo 2 PoE"
+    channel, = got["channels"]
+    assert channel["source"] == "reolink"
+    assert channel["main_url"] == "rtsp://10.0.0.9/h264Preview_01_main"

@@ -6,15 +6,32 @@ is currently locked, without each router rebuilding it.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from .config import settings, APP_NAME, APP_VERSION
+from .uibroker_theme import color_scheme, html_attrs
 
 _TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+
+
+# The pages behind the settings password. The live view is never one of them.
+_SETUP_PAGE_RE = re.compile(r"^/(settings|system|layouts|cameras(/[A-Za-z0-9_]+)?)$")
+_LOOPBACK = ("127.0.0.1", "::1")
+
+
+def is_setup_page(path: str) -> bool:
+    return bool(_SETUP_PAGE_RE.match(path or ""))
+
+
+def on_device_screen(request: Request) -> bool:
+    """True for a browser on this Pi itself: its kiosk, or the DDT launcher."""
+    client = request.client.host if request.client else ""
+    return client in _LOOPBACK and settings.is_pi_effective()
 
 
 def settings_locked(request: Request) -> bool:
@@ -28,23 +45,27 @@ def settings_locked(request: Request) -> bool:
     if request.session.get("settings_auth"):
         return False
     client = request.client.host if request.client else ""
-    if client in ("127.0.0.1", "::1"):
+    if client in _LOOPBACK:
         return False
     return True
 
 
-def base_context(request: Request) -> dict:
-    """Context shared by every template render."""
+def base_context(request: Request, page: str = "") -> dict:
+    """Context shared by every template render. ``page`` marks the menu entry."""
     return {
         "request": request,
         "app_name": settings.app_name or APP_NAME,
         "app_version": APP_VERSION,
-        "theme": settings.theme,
+        "page": page,
+        "uibroker_attrs": html_attrs(request.cookies),
+        "uibroker_scheme": color_scheme(request.cookies),
         "is_pi": settings.is_pi_effective(),
-        "kiosk_rotation": settings.kiosk_rotation,
+        "device_screen": on_device_screen(request),
         "fullscreen_uses_main": settings.fullscreen_uses_main,
         "snapshot_refresh_seconds": settings.snapshot_refresh_seconds,
         "go2rtc_public_path": settings.go2rtc_public_path,
         "settings_locked": settings_locked(request),
         "settings_password_set": bool(settings.settings_password),
+        "signed_in": bool(settings.settings_password
+                          and request.session.get("settings_auth")),
     }

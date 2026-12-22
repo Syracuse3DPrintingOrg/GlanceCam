@@ -71,8 +71,12 @@ commit messages, and UI copy.
   when the data dir is unwritable).
 - `service/app/services/`: `cameras.py` (the camera store), `go2rtc.py`
   (stream table client), `netguard.py` (SSRF guard), `resources.py`
-  (hardware detection and stream budget), `discovery/` (LAN/ONVIF/Reolink/HA
-  probes).
+  (hardware detection and stream budget), `discovery/`: `search.py` runs the
+  one network search (`lanscan.py` ports, `onvif.py` WS-Discovery,
+  `neighbors.py` MAC addresses and makers) and matches it with saved cameras;
+  `identify.py` turns an address and a login into channels (ONVIF, Reolink,
+  then common RTSP paths through `rtsp.py`). `camera_makers.json` is written by
+  `scripts/camera-makers.py`.
 - `service/app/routers/`: `ui.py`, `cameras.py`, `settings.py`, `system.py`,
   `discovery.py`.
 - Storage is JSON files under `data/` (`settings.json`, `cameras.json`),
@@ -82,7 +86,29 @@ commit messages, and UI copy.
   value. Credentials are embedded in the RTSP URL handed to go2rtc only
   (server to server), never sent to a browser.
 
+- Setup pages (`/cameras`, `/layouts`, `/settings`, `/system`) extend
+  `shell.html`; the interface is UIBroker's (`static/uibroker/`,
+  `uibroker_theme.py`, installed by its `install.py`: never edit those copies).
+  `static/css/app.css` is layout only. Live View is the exception: it stays
+  black in every theme. A new setup page goes in `templating.is_setup_page`,
+  which is what the settings password covers.
+- Page scripts put anything from a camera or the network into the page as text
+  (`GC.h`), never as HTML: device names come from strangers.
+
 ## Conventions and Gotchas
+
+- Never try a rejected camera login a second time or on a second protocol:
+  cameras lock the account after a few. `identify.py` stops at the first refusal.
+- `mac` and `rev` on a camera are the server's own and are never read from a
+  request. `mac` proves a camera at a new address is the same device before its
+  login goes there; `rev` tells an open Live View to reload the tile.
+- An address an ONVIF device reports for itself is used for its port and path
+  only (`onvif.pin_host`), so a device cannot send GlanceCam, or a camera's
+  login, somewhere else.
+- `deploy/ddt/install.sh` is the DDT entry point. `install.sh` detects the DDT
+  launcher from `/etc/ddt/*.json` and then leaves the screen, touch, hostname
+  and deck alone. In the launcher's frame (`kiosk.js`, `device-screen`) Live
+  View keeps its setup button.
 
 - The `/go2rtc/*` reverse proxy route is the only origin the LAN browser
   talks to for streams, so a single port faces the LAN and the optional

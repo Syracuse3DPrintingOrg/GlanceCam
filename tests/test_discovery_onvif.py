@@ -136,3 +136,30 @@ def test_parse_stream_uri_bad_xml():
 def test_get_streams_no_xaddr():
     out = onvif.get_streams("")
     assert out["ok"] is False
+
+
+def test_group_by_source_splits_a_recorder():
+    profiles = [{"token": "a", "video_source": "v1"}, {"token": "b", "video_source": "v2"},
+                {"token": "c", "video_source": "v1"}, {"token": "", "video_source": "v3"}]
+    assert [[p["token"] for p in g] for g in onvif.group_by_source(profiles)] == [
+        ["a", "c"], ["b"]]
+
+
+def test_pin_host_keeps_only_the_path():
+    assert onvif.pin_host("rtsp://u:p@10.0.0.1:554/s?x=1", "192.168.1.9") == \
+        "rtsp://192.168.1.9:554/s?x=1"
+    for bad in ("file:///etc/passwd", "exec:id", "", "http://"):
+        assert onvif.pin_host(bad, "192.168.1.9") == ""
+
+
+def test_auth_faults():
+    assert onvif.is_auth_fault(401, "")
+    assert onvif.is_auth_fault(400, "<Fault>ter:NotAuthorized</Fault>")
+    assert not onvif.is_auth_fault(200, "<Profiles/>")
+
+
+def test_device_clock():
+    xml = ("<a><UTCDateTime><Time><Hour>1</Hour><Minute>2</Minute><Second>3</Second></Time>"
+           "<Date><Year>2020</Year><Month>4</Month><Day>5</Day></Date></UTCDateTime></a>")
+    assert onvif.parse_device_time(xml).isoformat() == "2020-04-05T01:02:03+00:00"
+    assert onvif.parse_device_time("<a/>") is None

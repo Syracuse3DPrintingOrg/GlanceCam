@@ -3,10 +3,9 @@
 Each submodule turns what it finds on the network into *proposed Camera* dicts
 the settings UI can one-click add. A proposal mirrors the stored Camera shape
 (see the design data model) but is never persisted directly: the user confirms
-it, the app tests it, and only then does it enter the camera store. There is no
-aggregate fan-out here on purpose: each protocol is triggered separately from
-the UI (a LAN scan is a long job, ONVIF is a multicast burst, Reolink and HA
-need credentials), so the router calls the submodules directly.
+it, the app tests it, and only then does it enter the camera store. ``search``
+lists every device on the network without a login; ``identify`` takes one of
+them and a login and returns the streams it offers.
 
 Proposals never carry a password. A discovered camera that needs one carries the
 ``username`` the user typed; the UI holds the password client-side and sends it
@@ -15,10 +14,11 @@ discovery response.
 """
 from __future__ import annotations
 
-from . import homeassistant, jobs, lanscan, onvif, reolink, streampaths
+from . import (homeassistant, identify, jobs, lanscan, neighbors, onvif, reolink,
+               rtsp, search, streampaths)
 
-__all__ = ["jobs", "lanscan", "onvif", "reolink", "homeassistant",
-           "streampaths", "PROPOSAL_FIELDS"]
+__all__ = ["identify", "jobs", "lanscan", "neighbors", "onvif", "reolink",
+           "homeassistant", "rtsp", "search", "streampaths", "PROPOSAL_FIELDS"]
 
 # The keys a discovery proposal may carry, documented in one place so every
 # probe stays consistent and the UI knows what to expect. Not every probe fills

@@ -12,7 +12,8 @@ const GO2RTC_PATH = /^(\/[A-Za-z0-9._~-]+)+$/.test(body.dataset.go2rtcPath || ''
   ? body.dataset.go2rtcPath : '/go2rtc';
 const SNAPSHOT_REFRESH = Math.max(2, parseInt(body.dataset.snapshotRefresh, 10) || 10) * 1000;
 const FULLSCREEN_MAIN_DEFAULT = body.dataset.fullscreenMain === 'true';
-const IS_KIOSK = body.classList.contains('kiosk');
+// This Pi's own screen, whether in its kiosk or inside the DDT launcher.
+const ON_DEVICE = body.classList.contains('kiosk') || body.classList.contains('device-screen');
 
 // ---- Layout math (mirrored by a Python twin in tests/test_ui_layout) -------
 
@@ -161,6 +162,10 @@ function makeStreamEl(name) {
   return el;
 }
 
+// A camera with no stream address (a snapshot address or Home Assistant) is
+// only ever shown as a refreshed picture.
+function stillOnly(cam) { return !cam.main_url && !cam.sub_url; }
+
 function detachStream(entry) {
   if (entry.streamEl) {
     entry.streamEl.remove();      // triggers the element's own disconnect/close
@@ -188,17 +193,22 @@ function goLive(entry) {
 
 function goPaused(entry) {
   detachStream(entry);
+  clearSnapshot(entry);
   entry.el.classList.add('paused');
-  entry.badge.textContent = 'Paused. Tap for live.';
+  const still = stillOnly(entry.cam);
+  entry.badge.textContent = still ? '' : 'Paused. Tap for live.';
   const img = document.createElement('img');
   img.alt = entry.cam.name;
   img.decoding = 'async';
   const refresh = () => { img.src = `/cam/${entry.cam.id}/snapshot?t=${Date.now()}`; };
   img.addEventListener('error', () => {
     entry.el.classList.add('offline');
-    entry.badge.textContent = 'No snapshot. Tap for live.';
+    entry.badge.textContent = still ? 'No picture.' : 'No snapshot. Tap for live.';
   });
-  img.addEventListener('load', () => { entry.el.classList.remove('offline'); });
+  img.addEventListener('load', () => {
+    entry.el.classList.remove('offline');
+    entry.badge.textContent = still ? '' : 'Paused. Tap for live.';
+  });
   entry.imgEl = img;
   entry.el.insertBefore(img, entry.el.firstChild);
   refresh();
@@ -323,7 +333,8 @@ function enterFullscreen(entry, entries) {
   // an instant return to the grid matters more than idle decode behind the
   // fullscreen tile.
   entry.el.classList.add('fullscreen');
-  if (wantsMain(entry.cam) && entry.cam.sub_url) {
+  if (stillOnly(entry.cam)) return;
+  if (wantsMain(entry.cam) && entry.cam.sub_url && entry.cam.main_url) {
     if (isHevc(entry.cam.main_codec) && !browserPlaysHevc()) {
       // The main stream is known-H265 and this browser cannot decode it, so a
       // main upgrade would just go black. Skip it entirely and stay on the sub
@@ -337,19 +348,15 @@ function enterFullscreen(entry, entries) {
       // offline), the sub simply stays after the give-up timer.
       startMainUpgrade(entry);
     }
-  } else if (wantsMain(entry.cam)) {
-    detachStream(entry);
-    entry.streamEl = makeStreamEl(mainStreamName(entry.cam));
-    entry.el.insertBefore(entry.streamEl, entry.el.firstChild);
   }
   // Every fullscreen starts muted; the speaker button is the explicit opt-in.
   fsAudioMuted = true;
   applyFsAudio(entry);
   showAudioBtn(entry);
-  // On a real browser also take the OS fullscreen where allowed. Silent on
-  // failure, and never on the kiosk (it is already full screen).
-  if (!IS_KIOSK && document.documentElement.requestFullscreen) {
-    entry.el.requestFullscreen().catch(() => {});
+  // On a remote browser also take the OS fullscreen where allowed. Silent on
+  // failure, and never on the device's own screen (it is already full screen).
+  if (!ON_DEVICE && document.documentElement.requestFullscreen) {
+    entry.el.requestFullscreen().then(() => { entry.osFullscreen = true; }).catch(() => {});
   }
 }
 
@@ -395,15 +402,12 @@ function exitFullscreen(entries) {
   fsAudioMuted = true;
   tileVideos(entry).forEach((v) => { v.muted = true; });
   entry.el.classList.remove('fullscreen');
-  // Drop the main overlay; the sub stream underneath never stopped playing,
-  // so the grid is showing video again immediately. Cameras without a sub
-  // swapped their only element to main and swap back here.
+  // Drop the main overlay; the grid's own stream underneath never stopped
+  // playing, so the grid is showing video again immediately.
   cancelMainUpgrade(entry);
-  if (wantsMain(entry.cam) && !entry.cam.sub_url) {
-    detachStream(entry);
-    entry.streamEl = makeStreamEl(gridStreamName(entry.cam));
-    entry.el.insertBefore(entry.streamEl, entry.el.firstChild);
-  }
+  entry.osFullscreen = false;
+  // A pop-up borrowed this tile's stream; give the slot back.
+  if (entry.poppedFromPaused) { entry.poppedFromPaused = false; goPaused(entry); }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 
@@ -454,7 +458,8 @@ function buildTile(cam) {
   el.append(label, badge);
   grid.append(el);
   return { cam, el, badge, mode: 'paused', streamEl: null, imgEl: null,
-           refreshTimer: null, lastInteract: 0, _suspended: false };
+           refreshTimer: null, lastInteract: 0,
+           osFullscreen: false, poppedFromPaused: false };
 }
 
 async function loadBudget(surface) {
@@ -480,8 +485,8 @@ async function checkHealth() {
     if (d && d.go2rtc_healthy === false) {
       const b = document.createElement('a');
       b.className = 'gc-banner';
-      b.href = '/settings#system';
-      b.textContent = 'The stream engine is not reachable. Open settings.';
+      b.href = '/system';
+      b.textContent = 'The stream engine is not answering.';
       body.append(b);
     }
   } catch (e) { /* a missing endpoint is not worth a banner */ }
@@ -536,12 +541,19 @@ function teardown() {
   grid.innerHTML = '';
 }
 
+let renderRun = 0;
+
 async function render(cams, layoutDoc) {
+  // Overlapping refreshes: only the newest may touch the tiles.
+  const run = ++renderRun;
+  const budget = await loadBudget(ON_DEVICE ? 'kiosk' : 'remote');
+  if (run !== renderRun) return;
+  limit = budget;
   teardown();
 
   if (cams.length === 0) {
-    grid.innerHTML = '<div class="gc-empty"><p>No cameras yet.</p>' +
-      '<a class="btn btn-primary" href="/settings">Add a camera</a></div>';
+    grid.innerHTML = '<div class="gc-empty"><p>No cameras.</p>' +
+      '<a class="btn btn-primary" href="/cameras/add">Add Camera</a></div>';
     return;
   }
 
@@ -549,8 +561,8 @@ async function render(cams, layoutDoc) {
   applyGrid(cols, rows);
 
   if (placements.length === 0) {
-    grid.innerHTML = '<div class="gc-empty"><p>This layout has no cameras yet.</p>' +
-      '<a class="btn btn-primary" href="/settings#grid">Edit the layout</a></div>';
+    grid.innerHTML = '<div class="gc-empty"><p>This layout has no cameras.</p>' +
+      '<a class="btn btn-primary" href="/layouts">Edit Layouts</a></div>';
     return;
   }
 
@@ -561,9 +573,9 @@ async function render(cams, layoutDoc) {
     return entry;
   });
 
-  limit = await loadBudget(IS_KIOSK ? 'kiosk' : 'remote');
-  entries.forEach((entry, i) => {
-    if (i < limit) goLive(entry); else goPaused(entry);
+  let live = 0;
+  entries.forEach((entry) => {
+    if (!stillOnly(entry.cam) && live < limit) { live += 1; goLive(entry); } else goPaused(entry);
   });
 }
 
@@ -612,7 +624,7 @@ let lastLayouts = { active: 'auto', layouts: [] };
 async function refresh(force) {
   const [cams, layoutDoc] = await Promise.all([fetchCameras(), fetchLayouts()]);
   if (cams === null) return;   // keep the server-rendered fallback on a fetch miss
-  const sig = signature(layoutDoc) + '|' + cams.map(c => c.id + (c.enabled === false ? 'x' : '')).join(',');
+  const sig = signature(layoutDoc) + '|' + JSON.stringify(cams.map(c => [c.id, c.name, c.rev || 0]));
   if (!force && sig === layoutSig) return;
   layoutSig = sig;
   lastCams = cams;
@@ -629,7 +641,7 @@ async function init() {
     const entry = entries.find(en => en.el === tileDiv);
     if (!entry) return;
     if (fullscreenEntry) { exitFullscreen(entries); return; }
-    if (entry.mode === 'paused') { swapToLive(entry, entries, limit); return; }
+    if (entry.mode === 'paused' && !stillOnly(entry.cam)) { swapToLive(entry, entries, limit); return; }
     enterFullscreen(entry, entries);
   });
 
@@ -637,7 +649,9 @@ async function init() {
     if (e.key === 'Escape' && fullscreenEntry) exitFullscreen(entries);
   });
   document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement && fullscreenEntry) exitFullscreen(entries);
+    // Only when the camera showing now is the one that left: a pop-up replaces
+    // one full screen camera with another, and the first one's exit arrives late.
+    if (!document.fullscreenElement && fullscreenEntry && fullscreenEntry.osFullscreen) exitFullscreen(entries);
   });
 
   let resizeTID = 0;
@@ -665,7 +679,10 @@ async function init() {
     const entry = entries.find((en) => en.cam.id === detail.cameraId);
     if (!entry) return;   // camera not on the current layout: nothing to pop
     if (fullscreenEntry && fullscreenEntry !== entry) exitFullscreen(entries);
-    if (entry.mode !== 'live') goLive(entry);   // a paused tile has no stream to expand
+    if (entry.mode !== 'live' && !stillOnly(entry.cam)) {
+      goLive(entry);   // a paused tile has no stream to expand
+      entry.poppedFromPaused = true;
+    }
     if (fullscreenEntry !== entry) enterFullscreen(entry, entries);
     const secs = Number(detail.seconds) > 0 ? Number(detail.seconds) : 20;
     clearTimeout(popupTimer);

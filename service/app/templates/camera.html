@@ -1,0 +1,55 @@
+{% extends "shell.html" %}
+{% block title %}{{ cam.name }} - {{ app_name }}{% endblock %}
+{% block crumb %}Setup / Cameras / {{ cam.name }}{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>{{ cam.name }}</h1>
+    <p class="hint">{{ cam.model or 'Camera' }}{% if cam.host %} at <span class="mono">{{ cam.host }}</span>{% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/cameras/add?replace={{ cam.id }}">Replace</a>
+    <details class="confirm"><summary class="btn btn-ghost">Remove</summary><button class="btn btn-danger" type="button" id="remove-camera">Remove Camera</button></details>
+  </div>
+</div>
+<div class="grid-2">
+  <form class="form" id="camera-form" data-id="{{ cam.id }}">
+    <label>Name <input name="name" maxlength="120" required value="{{ cam.name }}"></label>
+    {% if cam.source != 'homeassistant' %}
+    <label>Main stream <input name="main_url" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{ cam.main_url or '' }}"></label>
+    <label>Sub stream
+      <input name="sub_url" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{ cam.sub_url or '' }}">
+      <span class="hint">A smaller stream for Live View.</span>
+    </label>
+    <label>Snapshot <input name="snapshot_url" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{ cam.snapshot_url or '' }}"></label>
+    {% include "_login_fields.html" %}
+    {% if cam.username or cam.password %}<label class="check"><input type="checkbox" name="clear_login"> Remove the stored login</label>{% endif %}
+    <label class="check"><input type="checkbox" name="allow_self_signed"{% if cam.allow_self_signed %} checked{% endif %}> Accept this camera's self-signed certificate</label>
+    {% endif %}
+    <label>Full screen stream
+      <select name="fullscreen_uses_main">
+        <option value=""{% if cam.fullscreen_uses_main is none %} selected{% endif %}>Default</option>
+        <option value="true"{% if cam.fullscreen_uses_main is true %} selected{% endif %}>Main stream</option>
+        <option value="false"{% if cam.fullscreen_uses_main is false %} selected{% endif %}>Sub stream</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="enabled"{% if cam.enabled != false %} checked{% endif %}> Show on Live View</label>
+    <div class="alert alert-danger" id="camera-error" role="alert" hidden></div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">Save</button>
+      {% if cam.source != 'homeassistant' %}<button class="btn" type="button" id="test-address">Test Stream</button>{% endif %}
+    </div>
+    <p class="hint" id="test-result" role="status"></p>
+  </form>
+  <section class="card">
+    <img class="shot shot-large" src="/cam/{{ cam.id }}/snapshot" alt="Current picture from {{ cam.name }}">
+    <dl class="facts">
+      <dt>Stream</dt><dd>{{ cam.stream or 'Unknown' }}</dd>
+      <dt>Sub stream</dt><dd>{{ [cam.sub_codec, (cam.sub_resolution or []) | join('x')] | select | join(' ') or 'Unknown' }}</dd>
+      <dt>Model</dt><dd>{{ cam.model or 'Unknown' }}</dd>
+      <dt>MAC address</dt><dd class="mono">{{ cam.mac or 'Unknown' }}</dd>
+    </dl>
+  </section>
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/camera.js?v={{ app_version }}"></script>{% endblock %}

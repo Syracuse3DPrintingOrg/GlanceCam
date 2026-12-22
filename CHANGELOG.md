@@ -7,6 +7,30 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- **Network Search finds every camera at once.** One search checks the whole
+  network and lists each camera once, with its maker and model where it gives
+  them, and marks the ones you already have. Cameras that offer no stream
+  (some battery and cloud-only models) are listed too, so you know they were
+  seen. More than one network range can be searched.
+- **Guided camera setup.** Pick a camera from the search or type its address,
+  enter its login, and GlanceCam works out the streams and shows a picture
+  before you save. A recorder's channels are listed together, each with its own
+  name. A login can be saved and chosen for the next camera.
+- **Replace a camera.** Replace puts a new camera in an old one's place and
+  keeps its name, its position and its spot in your layouts.
+- **Cameras that changed address are recognised.** When the search finds a saved
+  camera at a new address, one button updates it. Its login is sent to the new
+  address only when it is the same device.
+- **Setup on the Pi's own touchscreen.** An on-screen keyboard opens when you
+  touch a text field, and Add Camera shows the address to use from a phone.
+- **Installs with DDT, and beside its launcher.** On a Raspberry Pi whose screen
+  belongs to the DDT launcher, GlanceCam opens from the launcher and leaves the
+  screen, touch calibration, hostname and Stream Deck alone.
+
 ### Security
 
 - **Streams play only from your saved cameras.** The stream address the grid
@@ -37,8 +61,23 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
   value of the wrong kind is refused with a message, so one bad save can no
   longer break the grid or the camera list.
 
+- **Only network camera addresses are accepted as streams**: `rtsp`, `rtmp`,
+  `http` and `https` addresses. Anything else is refused when you save.
+- **The settings password covers every setup page**, camera search included.
+- **A refused camera login is tried once.** Setup stops at the first refusal, so
+  a mistyped password does not lock you out of the camera.
+
 ### Fixed
 
+- **An update that cannot download changes nothing.** The Raspberry Pi
+  installer used to remove the app before it had the new copy.
+- **Updates keep the display's rotation and touch calibration.** Running the
+  Raspberry Pi installer again used to reset both.
+- **The kiosk no longer gets stuck on an error page** when GlanceCam happens to
+  be restarting during the nightly refresh.
+- **A pop-up on a paused camera pauses it again afterwards**, and a second
+  pop-up no longer closes when the first one ends.
+- **"Default" for a camera's full screen stream stays chosen** after saving.
 - **Snapshot-only cameras can be edited.** A camera with a snapshot address and
   no stream address now saves from the edit form and from "Add a camera".
 - **Reolink cameras added with one tap keep their login.** "Add to grid" on a
@@ -58,6 +97,9 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
 
 ### Changed
 
+- **A new look for setup.** Settings is now five pages: Cameras, Layouts,
+  Configuration, Status and Live View. Choose a theme, light or dark, from the
+  top of any page; each browser keeps its own choice. Live View stays black.
 - **The test suite runs on every push.** A new GitHub Actions workflow runs the
   tests and the import check, so a broken change is caught before it ships.
 - **Newer streaming engine and player.** go2rtc moves to v1.10.0 on Raspberry
@@ -66,7 +108,7 @@ pre-1.0, so it stays in the `0.x` range until the first public release.
   fixes for several camera brands.
 - **Python 3.15 and current libraries.** The Docker image and the Windows
   installer now run on Python 3.15 with current releases of every library, and
-  the web pages use Bootstrap 5.3.9.
+  the web pages no longer use Bootstrap.
 - **Tighter service sandbox on the Pi.** The GlanceCam and go2rtc services now
   run with the system folders read-only and home folders hidden. Run the
   installer again to apply it to an existing Pi.

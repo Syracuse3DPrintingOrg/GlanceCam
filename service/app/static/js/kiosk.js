@@ -14,6 +14,13 @@
   if (params.get('kiosk') === '1') {
     try { localStorage.setItem(LATCH, '1'); } catch (e) { /* private mode */ }
   }
+  // Inside the DDT launcher this is the device's own screen too. The launcher
+  // owns the bar, the cursor and the screen, so only the grid needs to know.
+  if (isLoopback && isPi && window.self !== window.top) {
+    document.body.classList.add('device-screen');
+    return;
+  }
+
   if (!isLoopback) {
     // A non-loopback view is never a kiosk; drop any stale latch on this origin.
     try { localStorage.removeItem(LATCH); } catch (e) { /* ignore */ }
@@ -45,7 +52,14 @@
     const next = new Date(now);
     next.setHours(4, 0, 0, 0);
     if (next <= now) next.setDate(next.getDate() + 1);
-    setTimeout(() => location.reload(), next - now);
+    setTimeout(reloadWhenUp, next - now);
+  }
+  // Only while the service answers: a reload during a restart would leave the
+  // browser's own error page on the screen until someone notices.
+  function reloadWhenUp() {
+    fetch('/health', { cache: 'no-store' })
+      .then((r) => { if (!r.ok) throw new Error(); location.reload(); })
+      .catch(() => setTimeout(reloadWhenUp, 60000));
   }
   scheduleNightlyReload();
 })();

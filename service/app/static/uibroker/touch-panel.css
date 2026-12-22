@@ -1,0 +1,216 @@
+/* UIBroker 0.13.0: touch panel. Built by scripts/build.py; do not edit.
+
+   The look for a fixed touch screen that runs equipment (an AV rack, a wall
+   controller): raised surfaces, a lit state for what is live, round volume
+   buttons. Load it after base.css and put .touch-panel on <html> or on the
+   panel's outermost element. Every rule is scoped to .touch-panel, so a page
+   without it is unchanged. Gradients and glow are allowed here and nowhere
+   else; RULES.md says when to use it. */
+
+.touch-panel {
+  /* What is live glows in the theme's primary. */
+  --tp-glow: color-mix(in oklab, var(--primary) 45%, transparent);
+  --tp-edge: color-mix(in oklab, var(--primary) 70%, transparent);
+  --tp-lit-fill: color-mix(in oklab, var(--primary) 14%, var(--card));
+  /* The light catching the top of a raised surface. */
+  --tp-highlight: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --tp-surface-top: color-mix(in oklab, var(--foreground) 5%, var(--card));
+  --tp-shadow: 0 2px 8px -2px var(--shadow-color);
+  --tp-well: 2.375rem;
+  --tp-ring: 2.75rem;
+  /* The slider's touch strip. Set it smaller on a short bar (1.5rem fits a
+     64px footer); the thumb still takes the touch. */
+  --tp-range-height: 2.75rem;
+}
+
+/* A raised card or tile. */
+.touch-panel .tp-surface {
+  background: linear-gradient(to bottom, var(--tp-surface-top), var(--card));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 var(--tp-highlight), var(--tp-shadow);
+  color: var(--card-foreground);
+}
+
+/* What is live now: the active preset, a playing zone. Put .tp-lit on the
+   element, or use aria-pressed="true" / aria-current on a .tp-surface. */
+.touch-panel .tp-lit,
+.touch-panel .tp-surface[aria-pressed="true"],
+.touch-panel .tp-surface[aria-current]:not([aria-current="false"]) {
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--primary) 20%, var(--card)), var(--tp-lit-fill));
+  border-color: var(--primary);
+  box-shadow:
+    inset 0 1px 0 var(--tp-edge),
+    inset 0 -1px 0 var(--tp-edge),
+    0 0 0 1px var(--primary),
+    0 0 14px 1px var(--tp-glow);
+}
+
+/* A round button with a ring, for volume up and down. */
+.touch-panel .tp-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tp-ring);
+  height: var(--tp-ring);
+  padding: 0;
+  border: 2px solid var(--primary);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.touch-panel .tp-ring:active { background: var(--tp-lit-fill); box-shadow: 0 0 12px var(--tp-glow); }
+.touch-panel .tp-ring:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.touch-panel .tp-ring > svg { width: 1.25rem; height: 1.25rem; }
+
+/* An icon in a square well. Neutral; gold with .tp-lit; red with .tp-danger. */
+.touch-panel .tp-well {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--tp-well);
+  height: var(--tp-well);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: linear-gradient(to bottom, var(--tp-surface-top), var(--muted));
+  box-shadow: inset 0 1px 0 var(--tp-highlight);
+  color: var(--foreground);
+}
+.touch-panel .tp-well > svg { width: 1.25rem; height: 1.25rem; }
+.touch-panel .tp-well.tp-lit { color: var(--primary); }
+.touch-panel .tp-well.tp-danger {
+  border-color: color-mix(in oklab, var(--destructive) 60%, var(--border));
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--destructive) 22%, var(--card)), color-mix(in oklab, var(--destructive) 10%, var(--card)));
+  color: var(--destructive);
+}
+
+/* A small outline label on a card: the source, ACTIVE, SIMULATED. */
+.touch-panel .tp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  justify-self: start;
+  align-self: start;
+}
+.touch-panel .tp-chip.tp-lit { border-color: var(--primary); color: var(--primary); background: transparent; box-shadow: none; }
+.touch-panel .tp-chip .dot { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: currentColor; }
+
+/* A slider whose fill runs to the thumb. touch-panel.js keeps --tp-fill in
+   step with the value; without it the fill stays at the value it loaded with
+   if the page sets style="--tp-fill: 40%". */
+.touch-panel input[type="range"].tp-range {
+  --tp-fill: 50%;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: var(--tp-range-height);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+.touch-panel .tp-range::-webkit-slider-runnable-track {
+  height: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background:
+    linear-gradient(to right, color-mix(in oklab, var(--primary) 55%, var(--card)), var(--primary)) 0 0 / var(--tp-fill) 100% no-repeat,
+    var(--muted);
+}
+.touch-panel .tp-range::-moz-range-track {
+  height: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--muted);
+}
+.touch-panel .tp-range::-moz-range-progress {
+  height: 0.5rem;
+  border-radius: var(--radius-chip);
+  background: linear-gradient(to right, color-mix(in oklab, var(--primary) 55%, var(--card)), var(--primary));
+}
+.touch-panel .tp-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 1.625rem;
+  height: 1.625rem;
+  margin-top: calc(-0.8125rem + 0.1875rem);
+  border: 2px solid var(--primary-foreground);
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 10px 2px var(--tp-glow);
+}
+.touch-panel .tp-range::-moz-range-thumb {
+  width: 1.375rem;
+  height: 1.375rem;
+  border: 2px solid var(--primary-foreground);
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 10px 2px var(--tp-glow);
+}
+.touch-panel .tp-range:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* Ticks and their labels under a .tp-range, first to last: <div class="tp-ticks"><span>-60</span>...</div> */
+.touch-panel .tp-ticks {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 0.8125rem;
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+.touch-panel .tp-ticks > span {
+  position: relative;
+  width: 0;
+  display: flex;
+  justify-content: center;
+  padding-top: 0.5rem;
+  white-space: nowrap;
+}
+.touch-panel .tp-ticks > span::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 0.3125rem;
+  background: var(--border);
+}
+
+/* Tabs: the current one fills with the glow fading down, over a gold line. */
+.touch-panel .tabs a[aria-current="page"] {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--primary) 22%, transparent), transparent);
+}
+
+/* Tabs in a header bar fill the bar's height and drop the page-tab spacing:
+   <header><nav class="tabs">...</nav></header> inside .touch-panel. */
+.touch-panel header .tabs {
+  align-self: stretch;
+  gap: 0;
+  margin: 0;
+  border-bottom: 0;
+  overflow: visible;
+}
+.touch-panel header .tabs a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}

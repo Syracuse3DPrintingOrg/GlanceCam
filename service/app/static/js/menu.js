@@ -34,8 +34,8 @@
   dateEl.className = 'gc-menu-date';
   clockWrap.append(timeEl, dateEl);
 
-  const pills = document.createElement('div');
-  pills.className = 'gc-menu-layouts';
+  const choices = document.createElement('div');
+  choices.className = 'gc-menu-layouts';
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
@@ -46,7 +46,7 @@
   const noteEl = document.createElement('div');
   noteEl.className = 'gc-menu-note';
 
-  bar.append(clockWrap, pills, noteEl, closeBtn);
+  bar.append(clockWrap, choices, noteEl, closeBtn);
   body.append(hot, bar);
 
   let noteTimer = 0;
@@ -72,7 +72,7 @@
   tick();
   setInterval(tick, 1000);
 
-  // ---- Layout switcher pills ----------------------------------------------
+  // ---- Layout switcher ----------------------------------------------
 
   async function loadLayouts() {
     let doc = { active: 'auto', layouts: [] };
@@ -80,21 +80,21 @@
       const r = await fetch('/api/layouts');
       if (r.ok) doc = await r.json();
     } catch (e) { /* offline: still offer Automatic */ }
-    renderPills(doc);
+    renderChoices(doc);
   }
 
-  function renderPills(doc) {
+  function renderChoices(doc) {
     const active = (doc && doc.active) || 'auto';
     const items = [{ id: 'auto', name: 'Automatic' }].concat(
       ((doc && doc.layouts) || []).map((l) => ({ id: l.id, name: l.name || 'Layout' })));
-    pills.textContent = '';
+    choices.textContent = '';
     for (const it of items) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'gc-menu-pill' + (it.id === active ? ' gc-menu-pill-on' : '');
+      b.className = 'gc-menu-item' + (it.id === active ? ' gc-menu-item-on' : '');
       b.textContent = it.name;
       b.addEventListener('click', () => switchLayout(it.id));
-      pills.append(b);
+      choices.append(b);
     }
   }
 
@@ -110,7 +110,7 @@
         // device's own screen is always trusted). Say so instead of looking
         // like the tap did nothing.
         note(resp.status === 401
-          ? 'Switching layouts needs the settings password. Open Settings to sign in.'
+          ? 'Switching layouts needs the settings password. Open Configuration to sign in.'
           : 'Could not switch the layout.');
         return;
       }

@@ -1,0 +1,352 @@
+/* UIBroker 0.13.0: finishes. Built by scripts/build.py; do not edit.
+
+   A finish is the material the interface is made of, chosen apart from the
+   colour theme: any theme in any finish. Load this file after base.css. The
+   page's <html> carries data-finish; without it, or with "flat", nothing here
+   applies and the page keeps the house look (base.css alone).
+
+     glass        Liquid Glass, tinted: frosted panels over a soft wash of the
+                  theme's colours, capsule controls, a bright edge
+     glass-clear  Liquid Glass, clear: thinner panels, more of the wash through
+     glass-sharp  Liquid Glass, clear with cut-crystal 2-3px corners (no pills)
+     soft         raised: gentle gradients and soft shadows, rounder corners
+     bold         outlined: heavy ink borders and hard offset shadows, square
+     material     elevated: no borders, tonal fills, shadows for depth
+     technical    drafted: 0-2px machined corners, dot-matrix canvas, mono caps
+     tactical     telemetry HUD: 0px corners, corner reticle brackets, chamfered
+                  controls and coordinate grid
+
+   Every finish uses the theme's tokens only, and a reader who asks for less
+   transparency or more contrast gets solid panels. */
+
+/* A finish's shadows reach past a tile; the strip scrolls, so it would clip
+   them. Give them room. */
+[data-finish]:not([data-finish="flat"]) .tile-strip { padding: 0.375rem 0.5rem 0.875rem; margin: -0.375rem -0.5rem 0.5rem; }
+
+/* ---------- Liquid Glass ---------- */
+
+[data-finish^="glass"] {
+  --radius-chip: 999px;
+  --radius-ctl: 999px;
+  --radius: 18px;
+  --glass-tint: 66%;
+  --glass-blur: 24px;
+  --glass-edge: color-mix(in oklab, oklch(1 0 0) 70%, transparent);
+  --glass-rim: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --glass-shadow: 0 10px 30px -12px oklch(0 0 0 / 0.28);
+  --glass-wash: 34%;
+}
+[data-finish="glass-clear"],
+[data-finish="glass-sharp"] {
+  --glass-tint: 38%;
+  --glass-blur: 30px;
+  --glass-wash: 40%;
+}
+[data-finish="glass-sharp"] {
+  --radius-chip: 2px;
+  --radius-ctl: 2px;
+  --radius: 3px;
+  --glass-rim: color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+[data-finish^="glass"].dark,
+[data-finish^="glass"][data-mode="dark"] {
+  --glass-edge: color-mix(in oklab, oklch(1 0 0) 22%, transparent);
+  --glass-rim: color-mix(in oklab, oklch(1 0 0) 10%, transparent);
+  --glass-shadow: 0 12px 36px -12px oklch(0 0 0 / 0.6);
+}
+[data-finish="glass-sharp"].dark,
+[data-finish="glass-sharp"][data-mode="dark"] {
+  --glass-rim: color-mix(in oklab, oklch(1 0 0) 14%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  [data-finish^="glass"][data-mode="system"] {
+    --glass-edge: color-mix(in oklab, oklch(1 0 0) 22%, transparent);
+    --glass-rim: color-mix(in oklab, oklch(1 0 0) 10%, transparent);
+    --glass-shadow: 0 12px 36px -12px oklch(0 0 0 / 0.6);
+  }
+  [data-finish="glass-sharp"][data-mode="system"] {
+    --glass-rim: color-mix(in oklab, oklch(1 0 0) 14%, transparent);
+  }
+}
+
+/* The wash behind the glass: without something behind it, glass is just grey. */
+[data-finish^="glass"] body {
+  background:
+    radial-gradient(60rem 40rem at 8% 0%, color-mix(in oklab, var(--chart-1) var(--glass-wash), transparent), transparent 70%),
+    radial-gradient(50rem 36rem at 95% 15%, color-mix(in oklab, var(--chart-2) var(--glass-wash), transparent), transparent 70%),
+    radial-gradient(56rem 40rem at 60% 105%, color-mix(in oklab, var(--chart-3) var(--glass-wash), transparent), transparent 70%),
+    var(--background);
+  background-attachment: fixed;
+}
+
+[data-finish^="glass"] :is(.card, .table-wrap, .tile, .alert, .empty, .app-header, dialog, .toast, .tooltip, fieldset) {
+  background: color-mix(in oklab, var(--card) var(--glass-tint), transparent);
+  border-color: var(--glass-rim);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+  box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 -1px 0 var(--glass-rim), var(--glass-shadow);
+}
+[data-finish^="glass"] .app-sidebar {
+  background: color-mix(in oklab, var(--sidebar) var(--glass-tint), transparent);
+  border-right-color: var(--glass-rim);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+}
+[data-finish^="glass"] .app-header { box-shadow: inset 0 -1px 0 var(--glass-rim); border-radius: 0; }
+[data-finish^="glass"] .table th { background: color-mix(in oklab, var(--muted) 50%, transparent); }
+[data-finish^="glass"] .table tbody tr:hover { background: color-mix(in oklab, var(--accent) 35%, transparent); }
+
+[data-finish^="glass"] .btn {
+  background: color-mix(in oklab, var(--card) 45%, transparent);
+  border-color: var(--glass-rim);
+  -webkit-backdrop-filter: blur(12px) saturate(170%);
+  backdrop-filter: blur(12px) saturate(170%);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 2px 8px -4px oklch(0 0 0 / 0.25);
+}
+[data-finish^="glass"] :is(.btn-primary, .btn-danger) {
+  background-image: linear-gradient(to bottom, color-mix(in oklab, oklch(1 0 0) 26%, transparent), transparent 60%);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, oklch(1 0 0) 45%, transparent), 0 4px 14px -6px var(--primary);
+}
+[data-finish^="glass"] .btn-primary { background-color: var(--primary); border-color: transparent; }
+[data-finish^="glass"] .btn-danger { background-color: var(--destructive); border-color: transparent; }
+[data-finish^="glass"] .btn:hover { background-color: color-mix(in oklab, var(--accent) 60%, transparent); color: var(--accent-foreground); }
+[data-finish^="glass"] .btn-primary:hover { background-color: color-mix(in oklab, var(--primary) 88%, var(--foreground)); color: var(--primary-foreground); }
+[data-finish^="glass"] .btn-danger:hover { background-color: color-mix(in oklab, var(--destructive) 88%, var(--foreground)); color: var(--destructive-foreground); }
+[data-finish^="glass"] .btn-ghost { background: transparent; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+[data-finish^="glass"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+  background: color-mix(in oklab, var(--background) 55%, transparent);
+  border-color: var(--glass-rim);
+}
+[data-finish^="glass"] textarea { border-radius: min(var(--radius-ctl), 12px); }
+[data-finish^="glass"] .nav-link { border-radius: var(--radius-ctl); }
+[data-finish^="glass"] .seg { border-radius: var(--radius-ctl); }
+
+/* ---------- Soft ---------- */
+
+[data-finish="soft"] {
+  --radius-chip: 6px;
+  --radius-ctl: 8px;
+  --radius: 12px;
+  --soft-lift: color-mix(in oklab, var(--foreground) 3%, var(--card));
+  --soft-shadow: 0 1px 2px oklch(0 0 0 / 0.06), 0 6px 16px -8px oklch(0 0 0 / 0.18);
+}
+[data-finish="soft"].dark,
+[data-finish="soft"][data-mode="dark"] { --soft-shadow: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 20px -8px oklch(0 0 0 / 0.6); }
+@media (prefers-color-scheme: dark) {
+  [data-finish="soft"][data-mode="system"] { --soft-shadow: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 20px -8px oklch(0 0 0 / 0.6); }
+}
+[data-finish="soft"] :is(.card, .table-wrap, .tile, .alert, .empty) {
+  background: linear-gradient(to bottom, var(--soft-lift), var(--card));
+  border-color: color-mix(in oklab, var(--border) 70%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, oklch(1 0 0) 8%, transparent), var(--soft-shadow);
+}
+[data-finish="soft"] .btn {
+  background: linear-gradient(to bottom, var(--soft-lift), var(--card));
+  box-shadow: inset 0 1px 0 color-mix(in oklab, oklch(1 0 0) 10%, transparent), 0 1px 2px oklch(0 0 0 / 0.12);
+}
+[data-finish="soft"] .btn-primary { background: linear-gradient(to bottom, color-mix(in oklab, oklch(1 0 0) 14%, var(--primary)), var(--primary)); }
+[data-finish="soft"] .btn-danger { background: linear-gradient(to bottom, color-mix(in oklab, oklch(1 0 0) 14%, var(--destructive)), var(--destructive)); }
+[data-finish="soft"] .btn:hover { background: var(--accent); color: var(--accent-foreground); }
+[data-finish="soft"] .btn-primary:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); color: var(--primary-foreground); }
+[data-finish="soft"] .btn-danger:hover { background: color-mix(in oklab, var(--destructive) 88%, var(--foreground)); color: var(--destructive-foreground); }
+[data-finish="soft"] .btn-ghost { background: transparent; box-shadow: none; }
+[data-finish="soft"] .btn-ghost:hover { background: var(--accent); }
+[data-finish="soft"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+  box-shadow: inset 0 1px 2px oklch(0 0 0 / 0.08);
+}
+
+/* ---------- Bold ---------- */
+
+[data-finish="bold"] {
+  --radius-chip: 0px;
+  --radius-ctl: 0px;
+  --radius: 0px;
+}
+[data-finish="bold"] :is(.card, .table-wrap, .tile, .alert, .empty, fieldset) {
+  border: 2px solid var(--foreground);
+  box-shadow: 4px 4px 0 var(--foreground);
+}
+[data-finish="bold"] .btn {
+  border: 2px solid var(--foreground);
+  box-shadow: 2px 2px 0 var(--foreground);
+  font-weight: 700;
+}
+[data-finish="bold"] .btn:active { transform: translate(2px, 2px); box-shadow: none; }
+[data-finish="bold"] .btn-ghost { border-color: transparent; box-shadow: none; }
+[data-finish="bold"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) { border: 2px solid var(--foreground); }
+[data-finish="bold"] .app-header { border-bottom: 2px solid var(--foreground); }
+[data-finish="bold"] .app-sidebar { border-right: 2px solid var(--foreground); }
+[data-finish="bold"] .table th { border-bottom: 2px solid var(--foreground); }
+[data-finish="bold"] :is(h1, h2, h3) { font-weight: 800; }
+[data-finish="bold"] .badge { border-width: 1.5px; font-weight: 700; }
+
+/* ---------- Material ---------- */
+
+[data-finish="material"] {
+  --radius-chip: 8px;
+  --radius-ctl: 999px;
+  --radius: 14px;
+  --m-surface: color-mix(in oklab, var(--primary) 5%, var(--card));
+  --m-tonal: color-mix(in oklab, var(--primary) 14%, var(--card));
+  --m-elev-1: 0 1px 2px oklch(0 0 0 / 0.22), 0 1px 3px 1px oklch(0 0 0 / 0.1);
+  --m-elev-2: 0 1px 2px oklch(0 0 0 / 0.22), 0 2px 6px 2px oklch(0 0 0 / 0.12);
+}
+[data-finish="material"] :is(.card, .table-wrap, .tile, .empty) {
+  background: var(--m-surface);
+  border-color: transparent;
+  box-shadow: var(--m-elev-1);
+}
+[data-finish="material"] .tile:hover { box-shadow: var(--m-elev-2); }
+[data-finish="material"] .alert { border-color: transparent; background: var(--m-tonal); }
+[data-finish="material"] .app-header { border-bottom-color: transparent; background: var(--m-surface); }
+[data-finish="material"] .app-sidebar { border-right-color: transparent; background: var(--m-surface); }
+[data-finish="material"] .nav-link { border-radius: 999px; padding-inline: 0.875rem; }
+[data-finish="material"] .nav-link[aria-current="page"] { background: var(--m-tonal); color: var(--foreground); }
+[data-finish="material"] .btn { border-color: transparent; background: var(--m-tonal); color: var(--foreground); font-weight: 500; letter-spacing: 0.01em; padding-inline: 1.125rem; }
+[data-finish="material"] .btn:hover { background: color-mix(in oklab, var(--primary) 22%, var(--card)); color: var(--foreground); }
+[data-finish="material"] .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+[data-finish="material"] .btn-primary:hover { background: var(--primary); color: var(--primary-foreground); box-shadow: var(--m-elev-1); }
+[data-finish="material"] .btn-danger { background: var(--destructive); color: var(--destructive-foreground); }
+[data-finish="material"] .btn-danger:hover { background: var(--destructive); color: var(--destructive-foreground); box-shadow: var(--m-elev-1); }
+[data-finish="material"] .btn-ghost { background: transparent; }
+[data-finish="material"] .btn-ghost:hover { background: var(--m-tonal); }
+[data-finish="material"] .btn-icon { padding: 0; }
+[data-finish="material"] .table th { background: transparent; }
+[data-finish="material"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) { border-radius: 4px; }
+
+/* ---------- Technical (Machined CAD / Instrument Grid) ---------- */
+
+[data-finish="technical"] {
+  --radius-chip: 0px;
+  --radius-ctl: 1px;
+  --radius: 2px;
+  --tech-line: color-mix(in oklab, var(--foreground) 20%, var(--border));
+}
+[data-finish="technical"] body {
+  background:
+    radial-gradient(circle, color-mix(in oklab, var(--foreground) 11%, transparent) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--background);
+}
+[data-finish="technical"] :is(.card, .table-wrap, .tile, .alert, .empty, fieldset) {
+  border-color: var(--tech-line);
+  box-shadow: inset 0 2px 0 color-mix(in oklab, var(--foreground) 10%, transparent), 0 1px 2px oklch(0 0 0 / 0.08);
+}
+[data-finish="technical"] .tile[aria-current="page"] {
+  box-shadow: inset 0 2px 0 var(--primary), 0 1px 2px oklch(0 0 0 / 0.12);
+}
+[data-finish="technical"] .app-header { border-bottom-color: var(--tech-line); }
+[data-finish="technical"] .app-sidebar { border-right-color: var(--tech-line); }
+[data-finish="technical"] :is(.table th, .nav-section, .badge) {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.72rem;
+}
+[data-finish="technical"] .btn {
+  border-color: var(--tech-line);
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+[data-finish="technical"] .btn-primary {
+  border-color: var(--primary);
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, oklch(0 0 0) 28%, transparent);
+}
+[data-finish="technical"] .btn-danger {
+  border-color: var(--destructive);
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, oklch(0 0 0) 28%, transparent);
+}
+[data-finish="technical"] .btn-ghost { border-color: transparent; box-shadow: none; }
+[data-finish="technical"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+  border-color: var(--tech-line);
+  box-shadow: inset 0 1px 2px oklch(0 0 0 / 0.1);
+}
+
+/* ---------- Tactical HUD (Futuristic Telemetry / Reticle Grid) ---------- */
+
+[data-finish="tactical"] {
+  --radius-chip: 0px;
+  --radius-ctl: 0px;
+  --radius: 0px;
+  --hud-rim: color-mix(in oklab, var(--primary) 34%, var(--border));
+  --hud-glow: color-mix(in oklab, var(--primary) 26%, transparent);
+  --hud-tick: var(--primary);
+}
+[data-finish="tactical"] body {
+  background:
+    radial-gradient(52rem 24rem at 50% -6rem, color-mix(in oklab, var(--primary) 14%, transparent), transparent 70%),
+    linear-gradient(to right, color-mix(in oklab, var(--border) 36%, transparent) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(to bottom, color-mix(in oklab, var(--border) 36%, transparent) 1px, transparent 1px) 0 0 / 28px 28px,
+    var(--background);
+}
+[data-finish="tactical"] :is(.card, .table-wrap, .tile, dialog) {
+  border-color: var(--hud-rim);
+  background-color: color-mix(in oklab, var(--card) 96%, var(--primary));
+  background-image:
+    linear-gradient(var(--hud-tick), var(--hud-tick)),
+    linear-gradient(var(--hud-tick), var(--hud-tick)),
+    linear-gradient(var(--hud-tick), var(--hud-tick)),
+    linear-gradient(var(--hud-tick), var(--hud-tick)),
+    linear-gradient(var(--hud-tick), var(--hud-tick)),
+    linear-gradient(var(--hud-tick), var(--hud-tick)),
+    linear-gradient(var(--hud-tick), var(--hud-tick)),
+    linear-gradient(var(--hud-tick), var(--hud-tick));
+  background-repeat: no-repeat;
+  background-size: 8px 2px, 2px 8px, 8px 2px, 2px 8px, 8px 2px, 2px 8px, 8px 2px, 2px 8px;
+  background-position: 0 0, 0 0, 100% 0, 100% 0, 0 100%, 0 100%, 100% 100%, 100% 100%;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 10%, transparent), 0 0 18px -8px var(--hud-glow);
+}
+[data-finish="tactical"] :is(.alert, .empty, fieldset) {
+  border-color: var(--hud-rim);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+[data-finish="tactical"] .app-header {
+  border-bottom-color: var(--hud-rim);
+  background: color-mix(in oklab, var(--background) 92%, var(--primary));
+}
+[data-finish="tactical"] .app-sidebar {
+  border-right-color: var(--hud-rim);
+}
+[data-finish="tactical"] .nav-link[aria-current="page"] {
+  background: color-mix(in oklab, var(--primary) 15%, transparent);
+  color: var(--foreground);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+[data-finish="tactical"] :is(.table th, .nav-section, .badge) {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.72rem;
+}
+[data-finish="tactical"] .btn:not(.btn-ghost) {
+  border-color: var(--hud-rim);
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+}
+[data-finish="tactical"] .btn-primary {
+  border-color: var(--primary);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+[data-finish="tactical"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+  border-color: var(--hud-rim);
+  background: color-mix(in oklab, var(--background) 94%, var(--primary));
+}
+
+/* ---------- The reader's settings win ---------- */
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  [data-finish^="glass"] body { background: var(--background); }
+  [data-finish^="glass"] :is(.card, .table-wrap, .tile, .alert, .empty, .app-header, dialog, .toast, .tooltip, fieldset, .btn) {
+    background: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--border);
+  }
+  [data-finish^="glass"] .app-sidebar { background: var(--sidebar); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-finish^="glass"] .btn-primary { background: var(--primary); }
+  [data-finish^="glass"] .btn-danger { background: var(--destructive); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-finish="bold"] .btn:active { transform: none; }
+}

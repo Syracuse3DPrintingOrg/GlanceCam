@@ -16,17 +16,20 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import FastAPI, Request, WebSocket
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.websockets import WebSocketDisconnect
 
 from .config import APP_VERSION, settings
 from .statefile import tighten_data_files
+from .templating import is_setup_page
 from .routers import (cameras, credentials, discovery, events, layouts,
                       settings as settings_router, system, ui)
 
 _log = logging.getLogger("glancecam.main")
+# httpx logs each request's full address, and some cameras take their login in it.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @asynccontextmanager
@@ -62,9 +65,10 @@ _STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # --- Settings auth gate ------------------------------------------------------
 # Registered first (runs INNERMOST) so the session layer added below wraps it.
-# When a settings password is set, this gates /settings and every mutating
-# method on /api/* behind a session login. The live grid, the stream proxy, and
-# static assets stay open (the device is never locked, only its settings).
+# When a settings password is set, this gates the setup pages, camera discovery
+# and every mutating method on /api/* behind a session login. The live grid, the
+# stream proxy, and static assets stay open (the device is never locked, only
+# its settings).
 _LOGIN_EXEMPT = {"/api/login", "/api/logout"}
 
 
@@ -72,7 +76,7 @@ def _needs_settings_auth(request: Request) -> bool:
     path = request.url.path
     if path in _LOGIN_EXEMPT:
         return False
-    if path == "/settings":
+    if is_setup_page(path) or path.startswith("/api/discovery/"):
         return True
     if path.startswith("/api/") and request.method in ("POST", "PUT", "PATCH", "DELETE"):
         return True
@@ -90,8 +94,8 @@ async def require_settings_auth(request: Request, call_next):
         return await call_next(request)
     if request.session.get("settings_auth"):
         return await call_next(request)
-    if request.url.path == "/settings":
-        return RedirectResponse("/login", status_code=303)
+    if is_setup_page(request.url.path):
+        return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
     return JSONResponse({"detail": "The settings password is required."},
                         status_code=401)
 
@@ -111,6 +115,12 @@ app.include_router(discovery.router)
 app.include_router(credentials.router)
 app.include_router(layouts.router)
 app.include_router(events.router)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return FileResponse(_STATIC_DIR / "favicon.ico")
+
 
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 

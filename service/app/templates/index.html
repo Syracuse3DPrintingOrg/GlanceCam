@@ -1,33 +1,32 @@
 {% extends "base.html" %}
-{% block title %}{{ app_name }}{% endblock %}
+{% block body_class %}wall{% endblock %}
 {% block body %}
 {# Server-rendered tiles are the no-JS fallback and the empty state. grid.js
    rebuilds the grid from /api/cameras so it has each stream's aspect ratio,
    the live-tile budget, and paused snapshots. #}
-<div id="gc-grid" class="gc-grid" data-camera-count="{{ cameras|length }}">
+<div id="gc-grid" class="gc-grid">
   {% for cam in cameras %}
-  <div class="gc-tile" data-camera-id="{{ cam.id }}" data-name="{{ cam.name }}">
+  <div class="gc-tile" data-camera-id="{{ cam.id }}">
     <div class="gc-tile-label">{{ cam.name }}</div>
   </div>
   {% else %}
   <div class="gc-empty">
-    <p>No cameras yet.</p>
-    <a class="btn btn-primary" href="/settings">Add a camera</a>
+    <p>No cameras.</p>
+    <a class="btn btn-primary" href="/cameras/add">Add Camera</a>
   </div>
   {% endfor %}
 </div>
 
-{% if not settings_locked or not is_pi %}
-<a class="gc-gear" href="/settings" title="Settings" aria-label="Settings">&#9881;</a>
-{% endif %}
+<a class="gc-gear" href="/cameras" title="Cameras and configuration" aria-label="Cameras and configuration">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>
+</a>
 
 <div id="gc-toast" class="gc-toast" role="status" aria-live="polite"></div>
-
-<script type="module" src="/static/js/vendor/video-stream.js"></script>
 {% endblock %}
 {% block scripts %}
-<script src="/static/js/kiosk.js"></script>
-<script src="/static/js/menu.js"></script>
-<script src="/static/js/ha-events.js"></script>
-<script type="module" src="/static/js/grid.js"></script>
+<script type="module" src="/static/js/vendor/video-stream.js"></script>
+<script src="/static/js/kiosk.js?v={{ app_version }}"></script>
+<script src="/static/js/menu.js?v={{ app_version }}"></script>
+<script src="/static/js/ha-events.js?v={{ app_version }}"></script>
+<script type="module" src="/static/js/grid.js?v={{ app_version }}"></script>
 {% endblock %}

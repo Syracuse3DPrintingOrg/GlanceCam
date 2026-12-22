@@ -1,0 +1,43 @@
+{% extends "shell.html" %}
+{% block title %}Layouts - {{ app_name }}{% endblock %}
+{% block crumb %}Setup / Layouts{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Layouts</h1>
+    <p class="hint">Automatic places every camera by itself. A saved layout shows the cameras you put in it.</p>
+  </div>
+  <div class="actions"><button class="btn btn-primary" id="gc-layout-new" type="button">Add Layout</button></div>
+</div>
+<div class="stack">
+  <div class="table-wrap"><table class="table" id="layout-table">
+    <thead><tr><th>Name</th><th>Grid</th><th>Cameras</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <section class="card" id="gc-builder" hidden>
+    <h2 id="gc-builder-title">Layout</h2>
+    <div class="stack">
+      <label class="narrow">Name <input id="gc-builder-name" maxlength="80"></label>
+      <div class="actions steppers">
+        <div class="gc-stepper" data-step="cols"><span class="muted">Columns</span>
+          <button class="btn btn-icon" type="button" data-d="-1" aria-label="Fewer columns">&minus;</button>
+          <span class="gc-stepper-val" id="gc-cols-val">3</span>
+          <button class="btn btn-icon" type="button" data-d="1" aria-label="More columns">+</button></div>
+        <div class="gc-stepper" data-step="rows"><span class="muted">Rows</span>
+          <button class="btn btn-icon" type="button" data-d="-1" aria-label="Fewer rows">&minus;</button>
+          <span class="gc-stepper-val" id="gc-rows-val">2</span>
+          <button class="btn btn-icon" type="button" data-d="1" aria-label="More rows">+</button></div>
+      </div>
+      <div class="gc-builder-chips" id="gc-builder-chips"></div>
+      <div class="gc-builder-preview" id="gc-builder-preview"></div>
+      <p class="hint">Drag a camera onto the grid, or tap it to use the first free space. Drag a tile's corner to resize it. Tap a tile to remove it.</p>
+      <p class="field-error" id="gc-builder-msg" role="alert"></p>
+      <div class="form-actions">
+        <button class="btn btn-primary" id="gc-builder-save" type="button">Save Layout</button>
+        <button class="btn" id="gc-builder-cancel" type="button">Cancel</button>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/layouts.js?v={{ app_version }}"></script>{% endblock %}

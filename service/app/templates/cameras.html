@@ -1,0 +1,44 @@
+{% extends "shell.html" %}
+{% block title %}Cameras - {{ app_name }}{% endblock %}
+{% block crumb %}Setup / Cameras{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>Cameras</h1>
+    <p class="hint">Shown on Live View in this order.</p>
+  </div>
+  <div class="actions"><a class="btn btn-primary" href="/cameras/add">Add Camera</a></div>
+</div>
+{% if cameras %}
+<div class="table-wrap">
+  <table class="table" id="camera-table">
+    <thead><tr><th>Picture</th><th>Name</th><th>Address</th><th>Model</th><th>Stream</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+      {% for cam in cameras %}
+      <tr data-id="{{ cam.id }}">
+        <td><img class="shot" src="/cam/{{ cam.id }}/snapshot" alt="" loading="lazy" decoding="async"></td>
+        <td><a href="/cameras/{{ cam.id }}">{{ cam.name }}</a></td>
+        <td class="mono">{{ cam.host or '-' }}</td>
+        <td>{{ cam.model or '-' }}</td>
+        <td>{{ cam.stream or ('Snapshots' if not cam.main_url else '-') }}</td>
+        <td>
+          {% if cam.enabled == false %}<span class="badge">Hidden</span>
+          {% else %}<span class="badge" data-state>Checking</span>{% endif %}
+        </td>
+        <td class="actions-cell"><div class="actions">
+          <button class="btn btn-sm btn-ghost" type="button" data-move="-1" aria-label="Move {{ cam.name }} up">Up</button>
+          <button class="btn btn-sm btn-ghost" type="button" data-move="1" aria-label="Move {{ cam.name }} down">Down</button>
+          <a class="btn btn-sm" href="/cameras/{{ cam.id }}">Edit</a>
+          <a class="btn btn-sm" href="/cameras/add?replace={{ cam.id }}">Replace</a>
+          <details class="confirm"><summary class="btn btn-sm btn-ghost">Remove</summary><button class="btn btn-sm btn-danger" type="button" data-remove>Remove Camera</button></details>
+        </div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="empty">No cameras.<br><a class="btn" href="/cameras/add">Search Network</a></div>
+{% endif %}
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/cameras.js?v={{ app_version }}"></script>{% endblock %}

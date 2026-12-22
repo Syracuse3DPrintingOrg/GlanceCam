@@ -177,11 +177,11 @@ def _login_and_read(base: str, username: str, password: str,
             "param": {"User": {"userName": username, "password": password}},
         }])
         if login.status_code in (401, 403):
-            return {"ok": False,
+            return {"ok": False, "auth": True,
                     "error": "The camera rejected that username or password."}
         token = parse_login_token(login.json())
         if not token:
-            return {"ok": False,
+            return {"ok": False, "auth": True,
                     "error": "The camera rejected that username or password."}
         dev = client.post(api, params={"cmd": "GetDevInfo", "token": token},
                           json=[{"cmd": "GetDevInfo", "param": {}}])

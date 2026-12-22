@@ -1,10 +1,10 @@
-"""Discovery endpoints: LAN scan, ONVIF, Reolink, and Home Assistant.
+"""Discovery endpoints: network search, camera identification, Home Assistant.
 
-The LAN scan is a background job (a /24 sweep is slower than a request should
-block on): ``POST /api/discovery/scan`` starts one and returns a ``job_id``,
-``GET /api/discovery/scan/{job_id}`` polls it, and only one scan runs at a time
-(a second start answers 409). ONVIF, Reolink, and HA are quick enough to answer
-synchronously.
+A search is a background job (a sweep is slower than a request should block
+on): ``POST /api/discovery/scan`` starts one and returns a ``job_id``,
+``GET /api/discovery/scan/{job_id}`` polls it, and only one runs at a time (a
+second start answers 409). ``POST /api/discovery/identify`` takes one device
+and a login and answers with the streams it offers.
 
 Every user-supplied host or URL is passed through the SSRF guard fail-closed
 before any server-side fetch, so an internal or unresolvable target is refused
@@ -17,27 +17,23 @@ password (to probe a device the user chose) and never returns one.
 """
 from __future__ import annotations
 
+import secrets
+
 import anyio
-import asyncio
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..config import settings
+from ..services import cameras as store
 from ..services import credentials, go2rtc, netguard, snapshots
-from ..services.discovery import (homeassistant, jobs, lanscan, onvif, reolink,
-                                  streampaths)
+from ..services.discovery import homeassistant, identify, jobs, lanscan, search
 
 router = APIRouter(prefix="/api/discovery", tags=["discovery"])
 
 _NO_CACHE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache",
              **snapshots.NOSNIFF}
 _PREVIEW_TIMEOUT = 5.0
-
-# Auto-find: keep a probe short so trying ten candidates stays bounded (~10 * 4s
-# worst case), and cap how many are tried so a single camera is never hammered.
-_FIND_TIMEOUT = 4.0
-_FIND_MAX = 10
 
 
 def _resolve_creds(data: dict) -> tuple[str, str]:
@@ -77,27 +73,57 @@ async def _payload(request: Request) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _saved_cameras() -> list:
+    """What the search needs to recognise a camera that is already saved."""
+    return [{"id": cam.get("id"), "name": cam.get("name"), "mac": cam.get("mac") or "",
+             "ip": search.host_ip(store.stream_host(cam))}
+            for cam in store.list_cameras()]
+
+
 @router.get("/scan/default")
-async def scan_default():
-    """The CIDR the LAN scan would default to, so the UI can pre-fill it."""
-    cidr = lanscan.best_lan_cidr() or ""
-    return {"cidr": cidr,
-            "dockerish": lanscan.looks_dockerish(cidr) if cidr else False}
+async def scan_default(request: Request):
+    """The network ranges a search covers, so the page can show them."""
+    client = request.client.host if request.client else ""
+    if settings.camera_networks:
+        return {"cidr": settings.camera_networks, "dockerish": False}
+    ranges = await anyio.to_thread.run_sync(lambda: lanscan.default_ranges(client))
+    return {"cidr": ", ".join(ranges),
+            "dockerish": any(lanscan.looks_dockerish(r) for r in ranges)}
 
 
 @router.post("/scan")
 async def start_scan(request: Request):
-    """Start a LAN camera scan. Returns ``{job_id}`` or 409 if one is running."""
+    """Search the network for cameras. Returns ``{job_id}``, or 409 when busy."""
     data = await _payload(request)
-    cidr = (data.get("cidr") or "").strip() or (lanscan.best_lan_cidr() or "")
+    client = request.client.host if request.client else ""
+    default = ", ".join(await anyio.to_thread.run_sync(
+        lambda: lanscan.default_ranges(client)))
+    typed = str(data.get("cidr") or "").strip()
+    cidr = typed or settings.camera_networks or default
     if not cidr:
         return JSONResponse(
-            {"detail": "Could not work out a network range to scan. Enter one "
-                       "like 192.168.1.0/24."},
-            status_code=400)
+            {"detail": "Could not work out which network to search. Enter a range "
+                       "like 192.168.1.0/24."}, status_code=400)
+    try:
+        cidr = ", ".join(str(net) for net in lanscan.parse_ranges(cidr))
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    if typed:
+        # Kept, so cameras on a second network are found again next time.
+        keep = "" if cidr == default else cidr
+        if keep != settings.camera_networks:
+            try:
+                settings.save({"camera_networks": keep})
+            except OSError:
+                pass  # a read-only data folder must not stop the search
 
     def _job(report):
-        return lanscan.scan(cidr, report=report)
+        found = search.run(cidr, report=report)
+        macs = {row["ip"]: row["mac"] for row in found["cameras"] if row["mac"]}
+        for cam in _saved_cameras():
+            if not cam["mac"] and cam["ip"] in macs:
+                store.learn_mac(cam["id"], macs[cam["ip"]])
+        return found
 
     try:
         job_id = jobs.start(_job)
@@ -108,71 +134,37 @@ async def start_scan(request: Request):
 
 @router.get("/scan/{job_id}")
 async def scan_status(job_id: str):
-    """Poll a scan job: ``{id, status, progress, results, error}``."""
+    """Poll a search: ``{id, status, progress, results, error}``.
+
+    Finished rows say which saved cameras they are, worked out on each request
+    so a camera added since the search shows as saved.
+    """
     job = jobs.public(jobs.get(job_id))
     if job is None:
-        return JSONResponse({"detail": "No such scan (it may have expired)."},
+        return JSONResponse({"detail": "That search has expired. Search again."},
                             status_code=404)
+    if job["status"] == "done" and isinstance(job["results"], dict):
+        saved = await anyio.to_thread.run_sync(_saved_cameras)
+        job["results"] = {**job["results"], "cameras": search.match_saved(
+            job["results"]["cameras"], saved)}
     return job
 
 
-@router.post("/scan/probe")
-async def scan_probe(request: Request):
-    """Re-probe one scanned host with credentials to find a working snapshot."""
+@router.post("/identify")
+async def identify_camera(request: Request):
+    """Find the streams one device offers: ``{ok, auth, error, brand, model,
+    channels}``. The login is used to ask the camera and never returned."""
     data = await _payload(request)
-    host = (data.get("host") or data.get("ip") or "").strip()
+    host = identify.clean_host(str(data.get("host") or ""))
     if not host:
-        return {"ok": False, "error": "No camera address given."}
-    if netguard.is_blocked_fetch_host(host, fail_closed=True):
-        return {"ok": False, "error": netguard.BLOCKED_HOST_MESSAGE}
+        return {"ok": False, "auth": False, "error": "Enter the camera's address."}
+    if await anyio.to_thread.run_sync(
+            lambda: netguard.is_blocked_fetch_host(host, fail_closed=True)):
+        return {"ok": False, "auth": False, "error": netguard.BLOCKED_HOST_MESSAGE}
     username, password = _resolve_creds(data)
-    result = await anyio.to_thread.run_sync(
-        lambda: lanscan.probe_with_auth(host, username, password))
-    return result
-
-
-@router.post("/onvif")
-async def onvif_discover(request: Request):
-    """Multicast an ONVIF WS-Discovery probe. Returns the devices found."""
-    data = await _payload(request)
-    try:
-        timeout = float(data.get("timeout") or 3.0)
-    except (TypeError, ValueError):
-        timeout = 3.0
-    timeout = max(1.0, min(timeout, 10.0))
-    devices = await anyio.to_thread.run_sync(lambda: onvif.ws_discovery(timeout))
-    return {"ok": True, "devices": devices}
-
-
-@router.post("/onvif/streams")
-async def onvif_streams(request: Request):
-    """Resolve an ONVIF device's main/sub RTSP addresses from its service URL."""
-    data = await _payload(request)
-    xaddr = (data.get("xaddr") or "").strip()
-    if not xaddr:
-        return {"ok": False, "error": "No device service address given."}
-    if netguard.is_blocked_fetch_host(xaddr, fail_closed=True):
-        return {"ok": False, "error": netguard.BLOCKED_HOST_MESSAGE}
-    username = data.get("username") or ""
-    password = data.get("password") or ""
-    result = await anyio.to_thread.run_sync(
-        lambda: onvif.get_streams(xaddr, username, password))
-    return result
-
-
-@router.post("/reolink")
-async def reolink_discover(request: Request):
-    """Probe a Reolink camera or NVR and return per-channel proposals."""
-    data = await _payload(request)
-    host = (data.get("host") or "").strip()
-    if not host:
-        return {"ok": False, "error": "Enter the camera's address."}
-    if netguard.is_blocked_fetch_host(host, fail_closed=True):
-        return {"ok": False, "error": netguard.BLOCKED_HOST_MESSAGE}
-    username, password = _resolve_creds(data)
-    result = await anyio.to_thread.run_sync(
-        lambda: reolink.probe(host, username, password))
-    return result
+    result = await anyio.to_thread.run_sync(lambda: identify.identify(
+        host, username, password, str(data.get("hint") or "")[:40]))
+    return {**result, "host": host}
 
 
 def ha_connection(req_base: str, req_token: str,
@@ -218,32 +210,26 @@ async def homeassistant_discover(request: Request):
     return result
 
 
-async def _preview_image(url: str, username: str, password: str) -> Response:
-    """Fetch a snapshot URL server-side and return the image, or a JSON error.
+@router.get("/homeassistant/{entity}/picture")
+async def homeassistant_picture(entity: str):
+    """The current picture of one entity, from the saved Home Assistant."""
+    found = await homeassistant.still(settings.ha_base_url, settings.ha_token, entity)
+    if found is None:
+        return JSONResponse({"detail": "No picture."}, status_code=404,
+                            headers=_NO_CACHE)
+    return Response(content=found[1], media_type=found[0], headers=_NO_CACHE)
 
-    Tries no-auth first, then digest and basic when credentials are given (a
-    camera may use either). Validates image magic bytes before returning so an
-    HTML error page is never handed back as a picture. Credentials are used only
-    to fetch; they are never echoed.
-    """
-    attempts = [None]
-    if username:
-        attempts.append(httpx.DigestAuth(username, password))
-        attempts.append(httpx.BasicAuth(username, password))
+
+async def _preview_image(url: str, username: str, password: str) -> Response:
+    """Fetch a snapshot URL server-side and return the image, or a JSON error."""
     try:
         async with httpx.AsyncClient(timeout=_PREVIEW_TIMEOUT,
                                      follow_redirects=False) as client:
-            for auth in attempts:
-                try:
-                    status, body = await snapshots.fetch(client, url, auth=auth)
-                except (httpx.HTTPError, OSError):
-                    continue
-                media = snapshots.image_type(body) if status == 200 else None
-                if media:
-                    return Response(content=body, media_type=media,
-                                    headers=_NO_CACHE)
-    except (httpx.HTTPError, OSError):
-        pass
+            found = await snapshots.fetch_picture(client, url, username, password)
+    except (httpx.HTTPError, httpx.InvalidURL, OSError):
+        found = None
+    if found:
+        return Response(content=found[1], media_type=found[0], headers=_NO_CACHE)
     return JSONResponse(
         {"ok": False, "error": "Could not load a snapshot from that address."})
 
@@ -259,7 +245,7 @@ async def _preview_rtsp(url: str, username: str, password: str) -> Response:
     src = go2rtc._stream_src(
         {"username": username, "password": password} if username else {"id": "preview"},
         url)
-    test_name = "glancecam_preview_probe"
+    test_name = f"glancecam_preview_{secrets.token_hex(4)}"
     result = None
     frame = None
     try:
@@ -299,124 +285,6 @@ async def _preview_rtsp(url: str, username: str, password: str) -> Response:
                              "codec": result.get("codec")})
     return JSONResponse(
         {"ok": False, "error": "Could not read a stream from that address."})
-
-
-async def _probe_rtsp_url(url: str, username: str, password: str,
-                          timeout: float = _FIND_TIMEOUT) -> "dict | None":
-    """Probe one RTSP URL through go2rtc, returning its parsed codec/resolution.
-
-    Mirrors ``_preview_rtsp``'s probe (a temp stream, always cleaned up) but
-    hands back the parse result instead of a frame, so the auto-finder can rank
-    candidates. Returns None when go2rtc could not read a stream. The temp
-    stream name is unique per call so parallel-looking cleanups never collide.
-    """
-    src = go2rtc._stream_src(
-        {"username": username, "password": password} if username else {"id": "find"},
-        url)
-    import secrets as _secrets
-    test_name = f"glancecam_find_{_secrets.token_hex(3)}"
-    result = None
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            await client.put(f"{go2rtc._base()}/api/streams",
-                             params={"name": test_name, "src": src})
-            # go2rtc dials the camera only while a consumer is attached, and
-            # drops the connection the moment the consumer goes away. So keep a
-            # frame request in flight as that consumer and poll the probe
-            # UNDER it: the codec shows up right after the RTSP handshake,
-            # long before a JPEG (which for H265 also needs ffmpeg) exists.
-            async def _consume():
-                try:
-                    await client.get(f"{go2rtc._base()}/api/frame.jpeg",
-                                     params={"src": test_name})
-                except (httpx.HTTPError, OSError):
-                    pass
-            consumer = asyncio.create_task(_consume())
-            deadline = asyncio.get_event_loop().time() + timeout
-            while True:
-                await asyncio.sleep(0.4)
-                result = await go2rtc.probe(test_name)
-                if result and (result.get("resolution") or result.get("codec")):
-                    break
-                if consumer.done():
-                    # The camera answered (or refused) already; one last look.
-                    result = await go2rtc.probe(test_name)
-                    break
-                if asyncio.get_event_loop().time() >= deadline:
-                    break
-            consumer.cancel()
-            try:
-                await consumer
-            except (asyncio.CancelledError, httpx.HTTPError, OSError):
-                pass
-    except (httpx.HTTPError, OSError):
-        result = None
-    finally:
-        try:
-            async with httpx.AsyncClient(timeout=go2rtc._TIMEOUT) as client:
-                await client.delete(f"{go2rtc._base()}/api/streams",
-                                    params={"src": test_name})
-        except (httpx.HTTPError, OSError):
-            pass
-    return result
-
-
-@router.get("/stream-paths")
-async def stream_paths(host: str = "", hint: str = ""):
-    """Every brand's default stream addresses for ``host``, hinted brand first.
-
-    Feeds the preview candidate dropdown so it always lists a main and sub
-    address for each major brand, whether or not a scan detected the brand. When
-    ``host`` is blank the addresses come back with an empty list.
-    """
-    return {"ok": True, "hint": hint or None,
-            "candidates": streampaths.candidate_urls(host.strip(), hint or None)}
-
-
-@router.post("/find-stream")
-async def find_stream(request: Request):
-    """Try the common stream paths for a host and return the first that works.
-
-    Builds the brand candidate list (hinted by an explicit ``hint`` or inferred
-    from the reported open ``ports``), then probes each candidate's main URL
-    through go2rtc in turn, stopping at the first that decodes. The paired sub
-    URL is probed best effort. SSRF fail-closed on the host; credentials (typed
-    or a saved set) are used only to reach the device and never echoed.
-    """
-    data = await _payload(request)
-    host = (data.get("host") or data.get("ip") or "").strip()
-    if not host:
-        return {"ok": False, "error": "No camera address given.", "tried": 0}
-    if netguard.is_blocked_fetch_host(host, fail_closed=True):
-        return {"ok": False, "error": netguard.BLOCKED_HOST_MESSAGE, "tried": 0}
-
-    hint = data.get("hint") or streampaths.likely_brand(data.get("ports"))
-    username, password = _resolve_creds(data)
-    candidates = streampaths.candidate_urls(host, hint)[:_FIND_MAX]
-
-    tried = 0
-    for cand in candidates:
-        main_url = cand.get("main_url")
-        if not main_url:
-            continue
-        tried += 1
-        result = await _probe_rtsp_url(main_url, username, password)
-        if not (result and (result.get("resolution") or result.get("codec"))):
-            continue
-        out = {"ok": True, "brand": cand.get("brand"), "label": cand.get("label"),
-               "main_url": main_url}
-        if result.get("resolution"):
-            out["resolution"] = result["resolution"]
-        sub_url = cand.get("sub_url")
-        if sub_url:
-            sub = await _probe_rtsp_url(sub_url, username, password)
-            if sub and (sub.get("resolution") or sub.get("codec")):
-                out["sub_url"] = sub_url
-        return out
-
-    return {"ok": False, "tried": tried,
-            "error": "None of the common stream addresses answered. Pick one by "
-                     "hand from the list, or check the login."}
 
 
 @router.post("/preview")

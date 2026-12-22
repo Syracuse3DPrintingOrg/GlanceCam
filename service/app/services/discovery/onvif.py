@@ -1,19 +1,26 @@
 """Minimal, hand-rolled ONVIF discovery: no external onvif library.
 
-Two jobs, kept small:
+Two jobs:
 
 1. WS-Discovery: send a multicast Probe for ``NetworkVideoTransmitter`` to
    239.255.255.250:3702 and collect the ``ProbeMatch`` replies, each carrying
    the device's service address (XAddrs) and scopes (name, hardware, location).
-2. Media queries: with credentials, POST ``GetProfiles`` then ``GetStreamUri``
-   to the device's media service to read each profile's RTSP address, then
-   classify the highest-resolution profile as the main stream and the lowest as
-   the sub stream.
+2. Media queries: find the device's media service, read its profiles, group
+   them by video source (a recorder carries one source per camera), and resolve
+   the highest-resolution profile of each source as the main stream and the
+   lowest as the sub stream.
 
 ONVIF uses WS-Security ``UsernameToken`` with a ``PasswordDigest``: the digest is
-``base64(sha1(nonce + created + password))``. That, and every SOAP body and
-reply, is built and parsed by pure functions so they unit-test against fixture
-XML with no network. The network functions are thin wrappers around them.
+``base64(sha1(nonce + created + password))``. ``created`` has to be close to the
+camera's own clock, which on a camera with no internet is often years out, so
+the clock is read first and the difference applied. Some cameras want HTTP
+digest instead, so a 401 is answered once with that. Every SOAP body and reply
+is built and parsed by pure functions so they unit-test against fixture XML
+with no network.
+
+A device's replies name further addresses (its media service, its streams).
+Only the path and port of those are used: the host is always the one that was
+asked, so a device can never point the server at another machine.
 
 XML is parsed with defusedxml when present (it hardens against entity-expansion
 and external-entity attacks on data that ultimately comes off the LAN), falling
@@ -26,9 +33,13 @@ import base64
 import hashlib
 import socket
 import struct
+import time
 import uuid
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -40,10 +51,14 @@ except Exception:  # noqa: BLE001 - defusedxml is optional
 _WSD_ADDR = "239.255.255.250"
 _WSD_PORT = 3702
 
+# More video sources than a home recorder has; a cap on work, not a feature.
+MAX_CHANNELS = 32
+
 _NS_SOAP = "http://www.w3.org/2003/05/soap-envelope"
 _NS_WSA = "http://schemas.xmlsoap.org/ws/2004/08/addressing"
 _NS_WSD = "http://schemas.xmlsoap.org/ws/2005/04/discovery"
 _NS_DN = "http://www.onvif.org/ver10/network/wsdl"
+_NS_TDS = "http://www.onvif.org/ver10/device/wsdl"
 _NS_TRT = "http://www.onvif.org/ver10/media/wsdl"
 _NS_TT = "http://www.onvif.org/ver10/schema"
 _NS_WSSE = ("http://docs.oasis-open.org/wss/2004/01/"
@@ -139,6 +154,28 @@ def build_get_stream_uri(profile_token: str, username: str = "",
     )
 
 
+def build_device_call(name: str, username: str = "", password: str = "",
+                      created: Optional[str] = None, inner: str = "") -> str:
+    """A device-service request with no arguments beyond ``inner``."""
+    header = _security_header(username, password, None, created)
+    return (
+        f'<s:Envelope xmlns:s="{_NS_SOAP}" xmlns:tds="{_NS_TDS}">'
+        f"{header}<s:Body><tds:{name}>{inner}</tds:{name}></s:Body></s:Envelope>"
+    )
+
+
+def build_get_snapshot_uri(profile_token: str, username: str = "",
+                           password: str = "", created: Optional[str] = None) -> str:
+    """The GetSnapshotUri request for one profile."""
+    header = _security_header(username, password, None, created)
+    return (
+        f'<s:Envelope xmlns:s="{_NS_SOAP}" xmlns:trt="{_NS_TRT}">'
+        f"{header}<s:Body><trt:GetSnapshotUri>"
+        f"<trt:ProfileToken>{_esc(profile_token)}</trt:ProfileToken>"
+        "</trt:GetSnapshotUri></s:Body></s:Envelope>"
+    )
+
+
 # --- pure parsers -----------------------------------------------------------
 
 def _local(tag: str) -> str:
@@ -223,7 +260,8 @@ def parse_profiles(xml_text) -> list:
                 break
         encoding = _first_text(prof, "Encoding")
         out.append({"token": token, "name": name, "width": width,
-                    "height": height, "encoding": encoding})
+                    "height": height, "encoding": encoding,
+                    "video_source": _first_text(prof, "SourceToken")})
     return out
 
 
@@ -256,91 +294,306 @@ def classify_profiles(profiles: list) -> dict:
     return {"main": main, "sub": sub}
 
 
+def group_by_source(profiles: list) -> list:
+    """Split profiles into one list per video source, in the device's order.
+
+    A camera has one source; a recorder has one per connected camera. Profiles
+    that name no source are kept together as one.
+    """
+    groups: dict[str, list] = {}
+    for prof in profiles:
+        if prof.get("token"):
+            groups.setdefault(prof.get("video_source") or "", []).append(prof)
+    return list(groups.values())
+
+
+def is_auth_fault(status: int, text: str) -> bool:
+    """True when a reply says the login was missing or wrong.
+
+    Cameras answer a bad login with 401, with 400 and a NotAuthorized fault, or
+    with 200 or 500 and the same fault, so the body is read as well.
+    """
+    if status in (401, 403):
+        return True
+    low = (text or "")[:20_000].lower()
+    return "fault" in low and ("notauthorized" in low or "not authorized" in low
+                               or "failedauthentication" in low
+                               or "authority failure" in low)
+
+
+def parse_device_time(xml_text) -> Optional[datetime]:
+    """The camera's clock (UTC) from GetSystemDateAndTime, or None."""
+    try:
+        root = _ET.fromstring(xml_text)
+        utc = _findall_local(root, "UTCDateTime")
+        if not utc:
+            return None
+        values = [int(_first_text(utc[0], part))
+                  for part in ("Year", "Month", "Day", "Hour", "Minute", "Second")]
+        return datetime(*values, tzinfo=timezone.utc)
+    except Exception:  # noqa: BLE001 - an odd clock is the same as none
+        return None
+
+
+def parse_media_xaddr(xml_text) -> str:
+    """The media service address from GetCapabilities, or ""."""
+    try:
+        root = _ET.fromstring(xml_text)
+    except Exception:  # noqa: BLE001
+        return ""
+    for media in _findall_local(root, "Media"):
+        addr = _first_text(media, "XAddr")
+        if addr:
+            return addr
+    return ""
+
+
+def parse_device_information(xml_text) -> dict:
+    """``{manufacturer, model, firmware}`` from GetDeviceInformation."""
+    try:
+        root = _ET.fromstring(xml_text)
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {"manufacturer": _first_text(root, "Manufacturer")[:80],
+           "model": _first_text(root, "Model")[:80],
+           "firmware": _first_text(root, "FirmwareVersion")[:80]}
+    return {k: v for k, v in out.items() if v}
+
+
+def pin_host(url: str, host: str) -> str:
+    """``url`` with its host replaced by ``host`` and any login removed.
+
+    Keeps the scheme, port, path and query. "" when ``url`` is not a usable
+    http or rtsp address.
+    """
+    try:
+        parts = urlsplit((url or "").strip())
+        port = parts.port
+    except ValueError:
+        return ""
+    if parts.scheme.lower() not in ("http", "https", "rtsp") or not parts.hostname:
+        return ""
+    netloc = f"{host}:{port}" if port else host
+    return urlunsplit((parts.scheme.lower(), netloc, parts.path, parts.query, ""))
+
+
+def service_address(device: dict, sender: str) -> str:
+    """The device service address to use for a ProbeMatch sent from ``sender``.
+
+    A camera with several interfaces, or a link-local IPv6 one, lists addresses
+    this host may not reach. The packet's own source address is one that works.
+    """
+    for addr in device.get("xaddrs") or []:
+        pinned = pin_host(addr, sender)
+        if pinned.startswith(("http://", "https://")):
+            return pinned
+    return f"http://{sender}/onvif/device_service"
+
+
 # --- network ----------------------------------------------------------------
 
-def ws_discovery(timeout: float = 3.0) -> list:
-    """Multicast a WS-Discovery Probe and collect ProbeMatch replies.
-
-    Returns a de-duplicated list of device dicts (see ``parse_probe_matches``).
-    Never raises: on a socket error it returns whatever was collected so far
-    (usually nothing), so a locked-down network degrades to "found none".
-    """
-    probe = build_probe().encode("utf-8")
-    devices: dict[str, dict] = {}
-    sock = None
+def _multicast_probe(probe: bytes, timeout: float, interface: str) -> list:
+    """Send one probe out of ``interface`` ("" for the default) and collect
+    ``(reply, sender)`` pairs until ``timeout``."""
+    replies = []
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL,
-                        struct.pack("b", 2))
-        sock.settimeout(timeout)
-        sock.sendto(probe, (_WSD_ADDR, _WSD_PORT))
-        import time
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                sock.settimeout(max(0.1, deadline - time.monotonic()))
-                data, _addr = sock.recvfrom(65535)
-            except socket.timeout:
-                break
-            except OSError:
-                break
-            for dev in parse_probe_matches(data):
-                key = dev.get("urn") or (dev.get("xaddrs") or [""])[0]
-                if key and key not in devices:
-                    devices[key] = dev
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL,
+                            struct.pack("b", 2))
+            if interface:
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                                socket.inet_aton(interface))
+                sock.bind((interface, 0))
+            sock.sendto(probe, (_WSD_ADDR, _WSD_PORT))
+            deadline = time.monotonic() + timeout
+            resend_at = time.monotonic() + timeout / 3
+            while (left := deadline - time.monotonic()) > 0:
+                if resend_at and time.monotonic() >= resend_at:
+                    # UDP: one lost packet must not lose a camera.
+                    sock.sendto(probe, (_WSD_ADDR, _WSD_PORT))
+                    resend_at = 0.0
+                sock.settimeout(min(left, 0.5))
+                try:
+                    data, addr = sock.recvfrom(65535)
+                except socket.timeout:
+                    continue
+                replies.append((data, addr[0]))
     except OSError:
         pass
-    finally:
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError:
-                pass
+    return replies
+
+
+def ws_discovery(timeout: float = 3.0, interfaces: Optional[list] = None) -> list:
+    """Multicast a WS-Discovery Probe and collect ProbeMatch replies.
+
+    Probes every address in ``interfaces`` at once (a Pi on both Ethernet and
+    Wi-Fi has two networks to ask), or the default route when none are given.
+    Returns a de-duplicated list of device dicts (see ``parse_probe_matches``)
+    with ``ip`` and a usable ``xaddr`` added. Never raises: a locked-down
+    network degrades to "found none".
+    """
+    probe = build_probe().encode("utf-8")
+    targets = list(interfaces or [""])[:8] or [""]
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        batches = list(pool.map(lambda i: _multicast_probe(probe, timeout, i), targets))
+    devices: dict[str, dict] = {}
+    for data, sender in (r for batch in batches for r in batch):
+        for dev in parse_probe_matches(data):
+            key = dev.get("urn") or sender
+            if key not in devices:
+                devices[key] = {**dev, "ip": sender,
+                                "xaddr": service_address(dev, sender)}
     return list(devices.values())
+
+
+_HEADERS = {"Content-Type": "application/soap+xml; charset=utf-8"}
+_REJECTED = "The camera did not accept that username or password."
+
+
+@lru_cache(maxsize=1)
+def probe_client() -> httpx.Client:
+    """One client for every unauthenticated probe.
+
+    Each new client loads the system's certificate list, which on a Raspberry
+    Pi costs more than the request; a sweep makes hundreds of them.
+    """
+    return httpx.Client(follow_redirects=False, trust_env=False,
+                        limits=httpx.Limits(max_keepalive_connections=0))
+
+
+def find_service(host: str, ports, timeout: float = 1.5) -> str:
+    """The device service address on ``host``, asked directly, or "".
+
+    Finds cameras a multicast search cannot reach: on another network, or from
+    a container. Reading the clock needs no login, so no account is touched.
+    """
+    body = build_device_call("GetSystemDateAndTime")
+    for port in ports:
+        scheme = "https" if port in (443, 8443) else "http"
+        url = f"{scheme}://{host}:{port}/onvif/device_service"
+        try:
+            reply = probe_client().post(url, content=body, headers=_HEADERS,
+                                        timeout=timeout)
+        except (httpx.HTTPError, httpx.InvalidURL, OSError):
+            continue
+        if "SystemDateAndTime" in reply.text[:20_000]:
+            return url
+    return ""
+
+
+class _Session:
+    """SOAP calls to one device with the login, clock offset and host applied."""
+
+    def __init__(self, client: httpx.Client, host: str, username: str, password: str):
+        self.client, self.host = client, host
+        self.username, self.password = username, password
+        self.offset = timedelta(0)
+        self.digest = False
+
+    def created(self) -> str:
+        return (datetime.now(timezone.utc) + self.offset).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def post(self, url: str, body: str) -> httpx.Response:
+        auth = (httpx.DigestAuth(self.username, self.password)
+                if self.digest and self.username else None)
+        resp = self.client.post(url, content=body, headers=_HEADERS, auth=auth)
+        if (resp.status_code == 401 and self.username and not self.digest
+                and "digest" in resp.headers.get("www-authenticate", "").lower()):
+            self.digest = True
+            return self.post(url, body)
+        return resp
+
+    def device(self, xaddr: str, name: str, inner: str = "",
+               login: bool = True) -> httpx.Response:
+        user, pw = (self.username, self.password) if login else ("", "")
+        return self.post(xaddr, build_device_call(name, user, pw, self.created(), inner))
+
+
+def _resolve(session: _Session, media: str, token: Optional[str]) -> Optional[str]:
+    if not token:
+        return None
+    reply = session.post(media, build_get_stream_uri(
+        token, session.username, session.password, created=session.created()))
+    return pin_host(parse_stream_uri(reply.text), session.host) or None
+
+
+def get_device(xaddr: str, username: str = "", password: str = "",
+               timeout: float = 5.0) -> dict:
+    """Read a device's identity and the streams of each of its cameras.
+
+    ``xaddr`` is the device service URL. Returns ``{ok, device, channels,
+    auth, error}``; each channel is ``{name, main_url, sub_url, snapshot_url,
+    main_resolution, sub_resolution, main_codec, sub_codec}``. ``auth`` is True
+    when the failure was the login. Never raises. Certificates are verified: a
+    self-signed one is a per-camera choice made elsewhere.
+    """
+    host = urlsplit(xaddr or "").hostname or ""
+    if not host:
+        return {"ok": False, "auth": False, "error": "No device service address."}
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            session = _Session(client, host, username, password)
+            clock = parse_device_time(
+                session.device(xaddr, "GetSystemDateAndTime", login=False).text)
+            if clock is not None:
+                session.offset = clock - datetime.now(timezone.utc)
+
+            reply = session.device(xaddr, "GetCapabilities",
+                                   "<tds:Category>Media</tds:Category>")
+            if username and is_auth_fault(reply.status_code, reply.text):
+                # One refusal is enough: a second try counts towards a lockout.
+                return {"ok": False, "auth": True, "error": _REJECTED}
+            media = pin_host(parse_media_xaddr(reply.text), host) or xaddr
+            reply = session.post(media, build_get_profiles(
+                username, password, created=session.created()))
+            profiles = parse_profiles(reply.text)
+            if not profiles:
+                if is_auth_fault(reply.status_code, reply.text):
+                    return {"ok": False, "auth": True,
+                            "error": _REJECTED if username else
+                            "This camera needs its username and password."}
+                return {"ok": False, "auth": False,
+                        "error": "The camera returned no video profiles."}
+            device = parse_device_information(
+                session.device(xaddr, "GetDeviceInformation").text)
+
+            channels = []
+            for group in group_by_source(profiles)[:MAX_CHANNELS]:
+                picks = classify_profiles(group)
+                by_token = {p["token"]: p for p in group}
+                main_url = _resolve(session, media, picks["main"])
+                if not main_url:
+                    continue
+                channel = {"name": "", "main_url": main_url,
+                           "sub_url": _resolve(session, media, picks["sub"])}
+                for role in ("main", "sub"):
+                    prof = by_token.get(picks[role]) if channel[f"{role}_url"] else None
+                    size = [prof["width"], prof["height"]] if prof and prof["width"] else None
+                    codec = (prof or {}).get("encoding", "").upper().replace("JPEG", "MJPEG")
+                    channel[f"{role}_resolution"] = size
+                    channel[f"{role}_codec"] = codec if codec in (
+                        "H264", "H265", "MJPEG") else None
+                snap = session.post(media, build_get_snapshot_uri(
+                    picks["main"], username, password, session.created()))
+                url = pin_host(parse_stream_uri(snap.text), host)
+                channel["snapshot_url"] = url if url.startswith("http") else None
+                channels.append(channel)
+    except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
+        return {"ok": False, "auth": False,
+                "error": f"The camera did not answer over ONVIF ({exc.__class__.__name__})."}
+    if not channels:
+        return {"ok": False, "auth": False,
+                "error": "The camera gave no stream address over ONVIF."}
+    return {"ok": True, "auth": False, "device": device, "channels": channels,
+            "error": ""}
 
 
 def get_streams(xaddr: str, username: str = "", password: str = "",
                 timeout: float = 5.0) -> dict:
-    """Fetch a device's profiles and resolve the main/sub RTSP addresses.
-
-    ``xaddr`` is the media (or device) service URL from a ProbeMatch. Returns
-    ``{ok, main_url, sub_url, profiles, error}``. Never raises: a timeout, an
-    auth rejection, or a SOAP fault comes back as ``ok=False`` with a message.
-    Verify is left on (verify=True): an ONVIF device on https is uncommon, and a
-    self-signed one is a deliberate per-camera choice made elsewhere.
-    """
-    if not xaddr:
-        return {"ok": False, "error": "No device service address."}
-    headers = {"Content-Type": "application/soap+xml; charset=utf-8"}
-    try:
-        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-            pr = client.post(xaddr, content=build_get_profiles(username, password),
-                             headers=headers)
-            if pr.status_code in (401, 403):
-                return {"ok": False,
-                        "error": "The camera rejected that username or password."}
-            profiles = parse_profiles(pr.text)
-            if not profiles:
-                return {"ok": False,
-                        "error": "The camera returned no video profiles."}
-            picks = classify_profiles(profiles)
-            uris: dict[str, Optional[str]] = {}
-            for role in ("main", "sub"):
-                token = picks.get(role)
-                if not token:
-                    uris[role] = None
-                    continue
-                sr = client.post(
-                    xaddr, headers=headers,
-                    content=build_get_stream_uri(token, username, password))
-                uris[role] = parse_stream_uri(sr.text) or None
-    except httpx.HTTPError as exc:
-        return {"ok": False, "error": f"Could not reach the camera: {exc}"}
-    return {
-        "ok": True,
-        "main_url": uris.get("main"),
-        "sub_url": uris.get("sub"),
-        "profiles": profiles,
-        "error": "",
-    }
+    """The first camera's main and sub addresses, for callers that want one."""
+    found = get_device(xaddr, username, password, timeout)
+    if not found["ok"]:
+        return {"ok": False, "error": found["error"]}
+    first = found["channels"][0]
+    return {"ok": True, "main_url": first["main_url"], "sub_url": first["sub_url"],
+            "error": ""}

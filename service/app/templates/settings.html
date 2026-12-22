@@ -1,311 +1,48 @@
-{% extends "base.html" %}
-{% block title %}Settings - {{ app_name }}{% endblock %}
-{% block body_class %}gc-body gc-page{% endblock %}
-{% block body %}
-<div class="container-xxl py-4 gc-settings">
-  <div class="d-flex justify-content-between align-items-center mb-4">
-    <h1 class="h3 mb-0">{{ app_name }} settings</h1>
-    <a class="btn btn-outline-secondary btn-sm" href="/">Back to the grid</a>
-  </div>
-
-  <!-- Top row: the camera list on the left, the settings that are read more
-       than changed on the right. Stacks to one column below xl so nothing is
-       cramped on a laptop or a phone. -->
-  <div class="row g-4 g-xl-5">
-    <div class="col-12 col-xl-7">
-      <section class="mb-4">
-        <h2 class="h5">Cameras</h2>
-        <p class="text-secondary small">Grid tiles play the sub stream when a camera
-          has one, so the display stays light. The main stream is used when you tap a
-          tile full screen.</p>
-        <ul id="gc-camera-list" class="list-group mb-3"></ul>
-
-        <details id="gc-add-details">
-          <summary class="mb-2">Add a camera by hand</summary>
-          <form id="gc-add-camera" class="border rounded p-3" data-cred-scope>
-            <div class="mb-3">
-              <label class="form-label">Name</label>
-              <input class="form-control" name="name" required placeholder="Front Door">
-            </div>
-            <div class="mb-3">
-              <label class="form-label">Main stream address</label>
-              <input class="form-control" name="main_url" placeholder="rtsp://192.168.1.50:554/stream1">
-            </div>
-            <div class="mb-3">
-              <label class="form-label">Sub stream address (optional)</label>
-              <input class="form-control" name="sub_url" placeholder="rtsp://192.168.1.50:554/stream2">
-            </div>
-            <div class="mb-3">
-              <label class="form-label">Snapshot address (optional)</label>
-              <input class="form-control" name="snapshot_url" placeholder="http://192.168.1.50/snap.jpg">
-            </div>
-            <div class="mb-3">
-              <label class="form-label">Saved credentials (optional)</label>
-              <select class="form-select gc-cred-picker" name="credential_id">
-                <option value="">Enter a login below</option>
-              </select>
-            </div>
-            <div class="row g-3">
-              <div class="col-12 col-sm mb-2">
-                <label class="form-label">Username (optional)</label>
-                <input class="form-control gc-cred-user" name="username" autocomplete="off">
-              </div>
-              <div class="col-12 col-sm mb-2">
-                <label class="form-label">Password (optional)</label>
-                <input class="form-control gc-cred-pass" type="password" name="password" autocomplete="new-password">
-              </div>
-            </div>
-            <button class="btn btn-primary" type="submit">Add camera</button>
-            <button class="btn btn-outline-secondary" type="button" id="gc-test-camera">Test</button>
-            <span id="gc-test-result" class="ms-2 small"></span>
-          </form>
-        </details>
-      </section>
+{% extends "shell.html" %}
+{% block title %}Configuration - {{ app_name }}{% endblock %}
+{% block crumb %}System / Configuration{% endblock %}
+{% block main %}
+<div class="page-header"><div><h1>Configuration</h1></div></div>
+<div class="stack">
+  <section class="card">
+    <h2>Display</h2>
+    <form class="form" id="display-form">
+      <label class="check"><input type="checkbox" name="fullscreen_uses_main"{% if settings.fullscreen_uses_main %} checked{% endif %}> Play the main stream when a camera is full screen</label>
+      <label>Snapshot refresh
+        <input type="number" name="snapshot_refresh_seconds" min="2" max="86400" value="{{ settings.snapshot_refresh_seconds }}">
+        <span class="hint">Seconds between pictures on paused tiles.</span>
+      </label>
+      <div class="form-actions"><button class="btn btn-primary" type="submit">Save</button></div>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Saved Logins</h2>
+    <p class="hint">Camera logins to choose from during setup. Passwords stay on this device and are not shown again.</p>
+    <div class="table-wrap" id="logins" hidden>
+      <table class="table"><thead><tr><th>Name</th><th>Username</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody></tbody></table>
     </div>
-
-    <div class="col-12 col-xl-5">
-      <section class="mb-4">
-        <h2 class="h5">Display</h2>
-        <form id="gc-display-form" class="border rounded p-3">
-          <div class="mb-3">
-            <label class="form-label">Theme</label>
-            <select class="form-select" name="theme">
-              <option value="dark" {% if settings.theme == 'dark' %}selected{% endif %}>Dark</option>
-              <option value="light" {% if settings.theme == 'light' %}selected{% endif %}>Light</option>
-            </select>
-          </div>
-          <div class="form-check mb-3">
-            <input class="form-check-input" type="checkbox" name="fullscreen_uses_main"
-                   id="fsmain" {% if settings.fullscreen_uses_main %}checked{% endif %}>
-            <label class="form-check-label" for="fsmain">Use the main stream when a tile is full screen</label>
-          </div>
-          <div class="mb-3">
-            <label class="form-label">Snapshot refresh (seconds)</label>
-            <input class="form-control" type="number" name="snapshot_refresh_seconds"
-                   min="2" value="{{ settings.snapshot_refresh_seconds }}">
-          </div>
-          <div class="mb-3">
-            <label class="form-label">Kiosk display rotation</label>
-            <select class="form-select" name="kiosk_rotation">
-              {% for deg in [0, 90, 180, 270] %}
-              <option value="{{ deg }}" {% if settings.kiosk_rotation == deg %}selected{% endif %}>{{ deg }} degrees</option>
-              {% endfor %}
-            </select>
-          </div>
-          <button class="btn btn-primary" type="submit">Save display settings</button>
-        </form>
-      </section>
-
-      <section class="mb-4">
-        <h2 class="h5">Access</h2>
-        <p class="text-secondary small">Set a password to lock this settings page
-          and the camera list. The live grid stays open, and the device's own
-          screen is always trusted.</p>
-        <form id="gc-access-form" class="border rounded p-3">
-          <div class="mb-3">
-            <label class="form-label">Settings password
-              {% if settings_password_set %}<span class="badge bg-success">set</span>{% endif %}
-            </label>
-            <input class="form-control" type="password" name="settings_password"
-                   autocomplete="new-password" placeholder="Leave blank to keep the current password">
-          </div>
-          <button class="btn btn-primary" type="submit">Save password</button>
-          {% if settings_password_set %}
-          <button class="btn btn-outline-danger ms-2" type="button" id="gc-password-clear">Remove password</button>
-          {% endif %}
-        </form>
-      </section>
-
-      <section class="mb-4">
-        <h2 class="h5">Saved credentials</h2>
-        <p class="text-secondary small">Save a camera login once, then apply it when
-          you scan, preview, or add a camera. Passwords are kept on this device and
-          are never shown again.</p>
-        <ul id="gc-cred-list" class="list-group mb-3"></ul>
-        <form id="gc-cred-form" class="border rounded p-3">
-          <div class="mb-3">
-            <label class="form-label">Name</label>
-            <input class="form-control" name="name" required placeholder="Front cameras">
-          </div>
-          <div class="row g-3">
-            <div class="col-12 col-sm mb-2">
-              <label class="form-label">Username</label>
-              <input class="form-control" name="username" autocomplete="off">
-            </div>
-            <div class="col-12 col-sm mb-2">
-              <label class="form-label">Password</label>
-              <input class="form-control" type="password" name="password" autocomplete="new-password">
-            </div>
-          </div>
-          <button class="btn btn-primary" type="submit">Save credentials</button>
-          <span class="small ms-2" id="gc-cred-note"></span>
-        </form>
-      </section>
-
-      <section id="grid" class="mb-4">
-        <h2 class="h5">Grid</h2>
-        <p class="text-secondary small">Choose how tiles are arranged on the display.</p>
-        <div class="border rounded p-3">
-          <div class="mb-3">
-            <label class="form-label small">Active layout</label>
-            <div class="d-flex gap-2">
-              <select class="form-select" id="gc-layout-active"></select>
-              <button class="btn btn-primary" id="gc-layout-activate" type="button">Activate</button>
-            </div>
-            <div class="form-text small" id="gc-layout-note">Automatic sizes and places tiles by itself; ultrawide cameras get double width.</div>
-          </div>
-          <div class="d-flex gap-2">
-            <button class="btn btn-outline-secondary btn-sm" id="gc-layout-new" type="button">New layout</button>
-            <button class="btn btn-outline-secondary btn-sm" id="gc-layout-edit" type="button">Edit</button>
-            <button class="btn btn-outline-danger btn-sm" id="gc-layout-delete" type="button">Delete</button>
-          </div>
-
-          <!-- The builder: a proportional preview of the display, cols/rows
-               steppers, and the camera chips. Drag a chip onto the grid to
-               place it, drag a tile to move it, drag a tile's corner to
-               resize, and tap a tile to reveal its remove button. -->
-          <div id="gc-builder" class="gc-builder d-none mt-3">
-            <div class="mb-2">
-              <label class="form-label small">Name</label>
-              <input class="form-control form-control-sm" id="gc-builder-name" placeholder="Front of house">
-            </div>
-            <div class="d-flex gap-4 mb-2">
-              <div class="gc-stepper" data-step="cols">
-                <span class="small text-secondary">Columns</span>
-                <button class="btn btn-sm btn-outline-secondary" type="button" data-d="-1">&minus;</button>
-                <span class="gc-stepper-val" id="gc-cols-val">3</span>
-                <button class="btn btn-sm btn-outline-secondary" type="button" data-d="1">+</button>
-              </div>
-              <div class="gc-stepper" data-step="rows">
-                <span class="small text-secondary">Rows</span>
-                <button class="btn btn-sm btn-outline-secondary" type="button" data-d="-1">&minus;</button>
-                <span class="gc-stepper-val" id="gc-rows-val">2</span>
-                <button class="btn btn-sm btn-outline-secondary" type="button" data-d="1">+</button>
-              </div>
-            </div>
-            <div class="gc-builder-preview" id="gc-builder-preview"></div>
-            <div class="small text-secondary mt-2" id="gc-builder-hint">Drag a camera onto the grid to place it. Drag a tile to move it, or drag its corner to resize.</div>
-            <div class="gc-builder-chips mt-1" id="gc-builder-chips"></div>
-            <div class="small text-danger mt-1" id="gc-builder-msg"></div>
-            <div class="mt-2 d-flex gap-2">
-              <button class="btn btn-primary btn-sm" id="gc-builder-save" type="button">Save layout</button>
-              <button class="btn btn-outline-secondary btn-sm" id="gc-builder-cancel" type="button">Cancel</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section id="system" class="mb-4">
-        <h2 class="h5">System</h2>
-        <div id="gc-system" class="border rounded p-3 small text-secondary">
-          <div>Version {{ app_version }}</div>
-        </div>
-      </section>
-    </div>
-  </div>
-
-  <!-- Full-width row: finding cameras. The results table has six columns and a
-       roomy preview row, so it gets the whole page width instead of being
-       squeezed into the left column. -->
-  <div class="row g-4 mt-1">
-    <div class="col-12">
-      <section class="mb-4">
-        <h2 class="h5">Find cameras</h2>
-
-        <!-- Step 1: the login. Most cameras refuse a stream until they have it,
-             so it comes first and sits above the one big button. -->
-        <div class="gc-find-step" data-cred-scope>
-          <div class="gc-step-cue">Start with the camera login</div>
-          <p class="text-secondary small mb-2">Most cameras need their login before anything else works.</p>
-          <div class="row g-2 align-items-end">
-            <div class="col-12 col-md-4">
-              <label class="form-label small mb-1">Saved login</label>
-              <select class="form-select gc-cred-picker" id="gc-disc-cred-select">
-                <option value="">Or type a login below</option>
-              </select>
-            </div>
-            <div class="col-6 col-md">
-              <label class="form-label small mb-1">Username</label>
-              <input class="form-control gc-cred-user" id="gc-disc-user" placeholder="admin" autocomplete="off">
-            </div>
-            <div class="col-6 col-md">
-              <label class="form-label small mb-1">Password</label>
-              <input class="form-control gc-cred-pass" id="gc-disc-pass" type="password" placeholder="Password" autocomplete="new-password">
-            </div>
-          </div>
-          <!-- Shown only until the first login is saved: a one-tap nudge to keep
-               the login for next time. -->
-          <div class="form-check mt-2 d-none" id="gc-save-login-row">
-            <input class="form-check-input" type="checkbox" id="gc-save-login">
-            <label class="form-check-label small" for="gc-save-login">Save this login as</label>
-            <input class="form-control form-control-sm d-inline-block ms-2 gc-save-login-name"
-                   id="gc-save-login-name" placeholder="Front cameras" style="max-width: 12rem;">
-          </div>
-        </div>
-
-        <!-- Step 2: one button. It scans, then auto-detects each camera's stream
-             with the login above, so a found camera arrives ready to add. -->
-        <div class="gc-find-step">
-          <div class="gc-step-cue">Find them</div>
-          <button class="btn btn-primary" id="gc-scan-btn">Find my cameras</button>
-          <div id="gc-scan-progress" class="progress gc-scan-bar mt-2 d-none">
-            <div class="progress-bar" role="progressbar" style="width: 0%"></div>
-          </div>
-          <div id="gc-disc-status" class="small text-secondary mt-2"></div>
-        </div>
-        <!-- Results are a table; it scrolls sideways on a narrow screen rather
-             than forcing the page to. -->
-        <div id="gc-disc-results-wrap" class="table-responsive gc-results-wrap mt-2 d-none">
-          <table class="table table-sm align-middle gc-results-table mb-0">
-            <thead>
-              <tr>
-                <th scope="col">IP</th>
-                <th scope="col">Manufacturer</th>
-                <th scope="col">Protocols</th>
-                <th scope="col">Ports</th>
-                <th scope="col">Preview</th>
-                <th scope="col" class="text-end">Add to grid</th>
-              </tr>
-            </thead>
-            <tbody id="gc-disc-results"></tbody>
-          </table>
-        </div>
-
-        <details class="gc-more-ways mt-3">
-          <summary class="small">More ways to find cameras</summary>
-          <div class="row g-3 mt-1">
-            <div class="col-12 col-lg-4">
-              <button class="btn btn-outline-secondary btn-sm w-100" id="gc-onvif-btn">Search for ONVIF cameras</button>
-              <div class="form-text small">Uses the login above. Good for a camera that ignores a plain scan.</div>
-            </div>
-            <div class="col-12 col-lg-4">
-              <div class="fw-medium small mb-1">Reolink camera</div>
-              <form id="gc-reolink-form">
-                <div class="row g-2">
-                  <div class="col-12"><input class="form-control form-control-sm" name="host" placeholder="Host or IP" required></div>
-                  <div class="col"><input class="form-control form-control-sm" name="username" placeholder="Username" autocomplete="off"></div>
-                  <div class="col"><input class="form-control form-control-sm" name="password" type="password" placeholder="Password" autocomplete="new-password"></div>
-                </div>
-                <button class="btn btn-outline-secondary btn-sm mt-2 w-100" type="submit">Find channels</button>
-              </form>
-            </div>
-            <div class="col-12 col-lg-4">
-              <div class="fw-medium small mb-1">Home Assistant cameras</div>
-              <form id="gc-ha-form">
-                <div class="mb-2"><input class="form-control form-control-sm" name="base_url" placeholder="http://homeassistant.local:8123"></div>
-                <div class="mb-2"><input class="form-control form-control-sm" name="token" type="password" placeholder="Long-lived access token" autocomplete="new-password"></div>
-                <button class="btn btn-outline-secondary btn-sm w-100" type="submit">List cameras</button>
-                <div class="form-text small">Snapshot tiles: no separate sub or main stream.</div>
-              </form>
-            </div>
-          </div>
-        </details>
-      </section>
-    </div>
-  </div>
+    <form class="form spaced" id="login-form">
+      <label>Name <input name="name" maxlength="80" required></label>
+      <div class="pair">
+        <label>Username <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label>Password <input type="password" name="password" autocomplete="new-password"></label>
+      </div>
+      <div class="form-actions"><button class="btn" type="submit">Add Login</button></div>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Access</h2>
+    <form class="form" id="access-form">
+      <label>Settings password
+        <input type="password" name="settings_password" autocomplete="new-password" required{% if settings_password_set %} placeholder="Set"{% endif %}>
+        <span class="hint">Asked for before setup and configuration pages. Live View stays open, and this device's own screen is always trusted.</span>
+      </label>
+      <div class="form-actions">
+        <button class="btn" type="submit">{{ 'Change Password' if settings_password_set else 'Set Password' }}</button>
+        {% if settings_password_set %}<details class="confirm"><summary class="btn btn-ghost">Remove</summary><button class="btn btn-danger" type="button" id="clear-password">Remove Password</button></details>{% endif %}
+      </div>
+    </form>
+  </section>
 </div>
 {% endblock %}
-{% block scripts %}
-<script src="/static/js/settings.js"></script>
-<script src="/static/js/discovery.js"></script>
-{% endblock %}
+{% block page_scripts %}<script src="/static/js/settings.js?v={{ app_version }}"></script>{% endblock %}

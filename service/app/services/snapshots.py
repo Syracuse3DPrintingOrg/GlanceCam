@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -72,3 +73,36 @@ async def fetch(client: httpx.AsyncClient, url: str, auth=None,
         return await asyncio.wait_for(_read(), timeout=deadline)
     except asyncio.TimeoutError:
         raise SnapshotError("The snapshot took too long to arrive.") from None
+
+
+def with_reolink_login(url: str, username: str, password: str) -> str:
+    """Reolink's snapshot call takes its login in the query, not a header."""
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    names = {k.lower(): v for k, v in query}
+    if (not username or not parts.path.endswith("/cgi-bin/api.cgi")
+            or names.get("cmd", "").lower() != "snap" or "user" in names
+            or "token" in names):
+        return url
+    query += [("user", username), ("password", password)]
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+async def fetch_picture(client: httpx.AsyncClient, url: str, username: str = "",
+                        password: str = "") -> Optional[tuple[str, bytes]]:
+    """``(media_type, body)`` of a snapshot, or None when there is no picture.
+
+    Cameras ask for the login in different ways, so a 401 moves on to the next
+    one: digest (which starts without a login), then basic.
+    """
+    url = with_reolink_login(url, username, password)
+    ways = [httpx.DigestAuth(username, password),
+            httpx.BasicAuth(username, password)] if username else [None]
+    for auth in ways:
+        status, body = await fetch(client, url, auth=auth)
+        media = image_type(body) if status == 200 else None
+        if media:
+            return media, body
+        if status != 401:
+            return None
+    return None

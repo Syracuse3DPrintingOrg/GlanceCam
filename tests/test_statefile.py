@@ -90,13 +90,13 @@ def test_settings_backup_is_owner_only(data_dir):
     from app.config import settings
     old = os.umask(0o022)
     try:
-        settings.save({"theme": "dark"})
-        settings.save({"theme": "light"})
+        settings.save({"app_name": "Yard"})
+        settings.save({"app_name": "Porch"})
         assert _mode(data_dir / "settings.json") == 0o600
         assert _mode(data_dir / "settings.json.bak") == 0o600
     finally:
         os.umask(old)
-        settings.save({"theme": "dark"})
+        settings.save({"app_name": "Yard"})
 
 
 def test_tighten_data_files_narrows_existing_files(tmp_path):

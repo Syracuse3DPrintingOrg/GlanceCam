@@ -19,7 +19,7 @@ optional kiosk), and any PC as a pure browser client.
 
 ## Stack decisions (locked)
 
-- Python 3.11+ / FastAPI / Jinja2 / vanilla JS, Bootstrap 5 dark theme,
+- Python 3.11+ / FastAPI / Jinja2 / vanilla JS, UIBroker (Bootstrap 5 before 0.3.0),
   minimalist. No frontend build step.
 - **go2rtc** (bundled) is the only stream engine: RTSP/ONVIF/HTTP in,
   WebRTC/MSE/MJPEG out. The app owns go2rtc's stream table via its REST API.

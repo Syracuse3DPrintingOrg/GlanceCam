@@ -1,37 +1,23 @@
 {% extends "base.html" %}
-{% block title %}Sign in - {{ app_name }}{% endblock %}
-{% block body_class %}gc-body gc-page{% endblock %}
+{% block title %}Sign In - {{ app_name }}{% endblock %}
+{% block body_class %}signin{% endblock %}
 {% block body %}
-<div class="container py-5" style="max-width: 380px;">
-  <h1 class="h4 mb-3">{{ app_name }}</h1>
-  <p class="text-secondary small">Enter the settings password to make changes.
-    The live grid is always available without signing in.</p>
-  <form id="gc-login-form" class="border rounded p-3">
-    <div class="mb-3">
-      <label class="form-label">Password</label>
-      <input class="form-control" type="password" name="password" autofocus autocomplete="current-password">
+<main class="card">
+  <h1>{{ app_name }}</h1>
+  <form class="form" id="login-form" data-next="{{ next_page }}">
+    <label>Password
+      <input type="password" name="password" autofocus autocomplete="current-password" required>
+      <span class="hint">The settings password. Live View does not need it.</span>
+    </label>
+    <p class="field-error" id="login-error" role="alert" hidden></p>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">Sign In</button>
+      <a class="btn" href="/">Live View</a>
     </div>
-    <button class="btn btn-primary w-100" type="submit">Sign in</button>
-    <div id="gc-login-error" class="text-danger small mt-2"></div>
   </form>
-  <a class="d-block mt-3 small" href="/">Back to the grid</a>
-</div>
+</main>
 {% endblock %}
 {% block scripts %}
-<script>
-document.getElementById('gc-login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const password = e.target.password.value;
-  const resp = await fetch('/api/login', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({password}),
-  });
-  if (resp.ok) {
-    window.location = '/settings';
-  } else {
-    document.getElementById('gc-login-error').textContent = 'That password did not match.';
-  }
-});
-</script>
+<script src="/static/js/common.js?v={{ app_version }}"></script>
+<script src="/static/js/login.js?v={{ app_version }}"></script>
 {% endblock %}

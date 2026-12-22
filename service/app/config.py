@@ -25,7 +25,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Single source of truth for the app version (shown in the UI and reported by
 # /health and /api/system). Bump on each release.
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 
 # Display name. The internal identifier stays "glancecam" everywhere else.
 APP_NAME = "GlanceCam"
@@ -70,7 +70,6 @@ class Settings(BaseSettings):
     settings_password: str = ""
 
     # Display / kiosk.
-    theme: str = "dark"
     fullscreen_uses_main: bool = True
     snapshot_refresh_seconds: int = 10
     kiosk_rotation: int = 0
@@ -78,6 +77,10 @@ class Settings(BaseSettings):
     # Auto-detected on a Pi; a settings override can force it. Kept out of the
     # env-only path so the settings page can toggle it.
     is_pi: bool = False
+
+    # The network ranges a camera search covers. Empty means the networks this
+    # device is on.
+    camera_networks: str = ""
 
     # Home Assistant connection for camera discovery. The token is a long-lived
     # access token; it is a secret (stored server-side, never returned in an API
@@ -189,11 +192,11 @@ _SAVEABLE = [
     "go2rtc_url",
     "go2rtc_public_path",
     "settings_password",
-    "theme",
     "fullscreen_uses_main",
     "snapshot_refresh_seconds",
     "kiosk_rotation",
     "is_pi",
+    "camera_networks",
     "ha_base_url",
     "ha_token",
     "secret_key",

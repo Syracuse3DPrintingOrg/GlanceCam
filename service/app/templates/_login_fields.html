@@ -1,0 +1,13 @@
+{# The login for one camera: a saved one, or typed. Read by GC.login(form). #}
+{% if logins %}
+<label>Saved login
+  <select name="credential_id">
+    <option value="">None</option>
+    {% for l in logins %}<option value="{{ l.id }}"{% if logins|length == 1 and not cam %} selected{% endif %}>{{ l.name }}</option>{% endfor %}
+  </select>
+</label>
+{% endif %}
+<div class="pair" data-typed-login>
+  <label>Username <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false"{% if cam and cam.username %} placeholder="Unchanged"{% endif %}></label>
+  <label>Password <input type="password" name="password" autocomplete="new-password"{% if cam and cam.password %} placeholder="Unchanged"{% endif %}></label>
+</div>

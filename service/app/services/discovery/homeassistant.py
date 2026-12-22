@@ -13,11 +13,12 @@ proposal.
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 import httpx
 
-from .. import netguard
+from .. import netguard, snapshots
 
 
 def parse_camera_states(states) -> list:
@@ -44,8 +45,7 @@ def parse_camera_states(states) -> list:
             "main_url": None,
             "sub_url": None,
             "snapshot_url": None,
-            "notes": "Home Assistant feed: snapshot or MJPEG only, no separate "
-                     "main and sub stream.",
+            "notes": "Home Assistant camera: snapshots only.",
         })
     out.sort(key=lambda c: c["name"].lower())
     return out
@@ -84,3 +84,18 @@ def list_cameras(base_url: str, token: str, timeout: float = 8.0) -> dict:
         return {"ok": False,
                 "error": "Home Assistant sent back an unexpected response."}
     return {"ok": True, "proposals": parse_camera_states(states), "error": ""}
+
+
+async def still(base_url: str, token: str, entity: str) -> Optional[tuple]:
+    """``(media_type, body)`` of a camera entity's current picture, or None."""
+    base = (base_url or "").strip().rstrip("/")
+    if not base or not token or not re.fullmatch(r"camera\.[a-z0-9_]+", entity or ""):
+        return None
+    if netguard.is_blocked_fetch_host(base):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False,
+                                     headers={"Authorization": f"Bearer {token}"}) as client:
+            return await snapshots.fetch_picture(client, f"{base}/api/camera_proxy/{entity}")
+    except (httpx.HTTPError, httpx.InvalidURL, OSError):
+        return None

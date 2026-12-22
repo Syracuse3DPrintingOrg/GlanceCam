@@ -83,15 +83,19 @@ async def sync_camera(camera: dict) -> None:
         _log.warning("go2rtc sync failed for %s: %s", cid, exc)
 
 
-async def remove_camera(camera_id: str) -> None:
-    """Delete both go2rtc streams for a camera."""
+async def remove_stream(name: str) -> None:
+    """Delete one go2rtc stream."""
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            for suffix in ("main", "sub"):
-                await client.delete(f"{_base()}/api/streams",
-                                    params={"src": f"{camera_id}_{suffix}"})
+            await client.delete(f"{_base()}/api/streams", params={"src": name})
     except (httpx.HTTPError, OSError) as exc:
-        _log.warning("go2rtc remove failed for %s: %s", camera_id, exc)
+        _log.warning("go2rtc remove failed for %s: %s", name, exc)
+
+
+async def remove_camera(camera_id: str) -> None:
+    """Delete both go2rtc streams for a camera."""
+    for suffix in ("main", "sub"):
+        await remove_stream(f"{camera_id}_{suffix}")
 
 
 async def sync_all(cameras: list[dict]) -> None:

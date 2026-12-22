@@ -10,9 +10,9 @@ def _settings_file(data_dir) -> Path:
 
 
 def test_saveable_allowlist_drops_unknown_keys(data_dir):
-    settings.save({"theme": "light", "not_a_setting": "x"})
+    settings.save({"app_name": "Porch", "not_a_setting": "x"})
     saved = json.loads(_settings_file(data_dir).read_text())
-    assert saved["theme"] == "light"
+    assert saved["app_name"] == "Porch"
     assert "not_a_setting" not in saved
 
 
@@ -33,32 +33,32 @@ def test_corrupt_file_preserved_aside(data_dir):
     sf = _settings_file(data_dir)
     sf.parent.mkdir(parents=True, exist_ok=True)
     sf.write_text("{ this is not json")
-    settings.save({"theme": "dark"})
+    settings.save({"app_name": "Yard"})
     # The corrupt content is moved aside, not clobbered.
     corrupt = Path(data_dir) / "settings.json.corrupt.1"
     assert corrupt.exists()
     assert "not json" in corrupt.read_text()
     # And the new file is valid.
-    assert json.loads(sf.read_text())["theme"] == "dark"
+    assert json.loads(sf.read_text())["app_name"] == "Yard"
 
 
 def test_bak_rollback_kept(data_dir):
-    settings.save({"theme": "dark", "snapshot_refresh_seconds": 10})
-    settings.save({"theme": "light"})
+    settings.save({"app_name": "Yard", "snapshot_refresh_seconds": 10})
+    settings.save({"app_name": "Porch"})
     bak = Path(data_dir) / "settings.json.bak"
     assert bak.exists()
     # The .bak holds the previous good content.
     prev = json.loads(bak.read_text())
-    assert prev["theme"] == "dark"
+    assert prev["app_name"] == "Yard"
 
 
 def test_atomic_write_leaves_no_temp(data_dir):
-    settings.save({"theme": "dark"})
+    settings.save({"app_name": "Yard"})
     assert not (Path(data_dir) / "settings.json.tmp").exists()
 
 
 def test_file_permissions_owner_only(data_dir):
-    settings.save({"theme": "dark"})
+    settings.save({"app_name": "Yard"})
     mode = _settings_file(data_dir).stat().st_mode & 0o777
     assert mode == 0o600
 
@@ -101,11 +101,10 @@ def test_settings_page_holds_text_settings_to_their_shape(data_dir, monkeypatch)
                 {"go2rtc_public_path": ["/go2rtc"]},
                 {"go2rtc_url": "file:///etc/passwd"},
                 {"go2rtc_url": {"a": 1}},
-                {"theme": "<b>"},
                 {"app_name": "n" * 81}):
         assert client.post("/api/settings", json=bad).status_code == 400, bad
     assert settings.go2rtc_public_path == "/go2rtc"
-    assert _text_problem({"go2rtc_public_path": "/go2rtc", "theme": "light",
+    assert _text_problem({"go2rtc_public_path": "/go2rtc",
                           "go2rtc_url": "http://go2rtc:1984", "app_name": "Cams"}) == ""
     assert _text_problem({"go2rtc_public_path": "/streams/go2rtc"}) == ""
     # Numbers are clamped or dropped, never stored out of range.

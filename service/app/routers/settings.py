@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from ..config import settings
 from ..passwords import looks_hashed, verify_secret
-from ..templating import templates, base_context
+from ..templating import base_context, is_setup_page, templates
 
 router = APIRouter(tags=["settings"])
 
@@ -22,7 +22,6 @@ router = APIRouter(tags=["settings"])
 # camera list are managed elsewhere, so they are not accepted here.
 _USER_SETTABLE = {
     "app_name",
-    "theme",
     "fullscreen_uses_main",
     "snapshot_refresh_seconds",
     "kiosk_rotation",
@@ -34,7 +33,6 @@ _USER_SETTABLE = {
 
 
 _ROTATIONS = (0, 90, 180, 270)
-_THEMES = ("dark", "light")
 # The path the grid opens its streams under: one or more plain segments on this
 # origin ("/go2rtc"), never another host.
 _PUBLIC_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~-]+)+$")
@@ -48,8 +46,6 @@ def _text_problem(data: dict) -> str:
     name = data.get("app_name")
     if name is not None and (not isinstance(name, str) or len(name) > 80):
         return "That name cannot be used. Keep it under 80 characters."
-    if "theme" in data and data["theme"] not in _THEMES:
-        return "Choose the dark or the light theme."
     url = data.get("go2rtc_url")
     if url is not None and not (isinstance(url, str) and len(url) <= 2048
                                 and url.lower().startswith(("http://", "https://"))):
@@ -63,14 +59,18 @@ def _text_problem(data: dict) -> str:
 
 @router.get("/settings")
 async def settings_page(request: Request):
-    ctx = base_context(request)
+    ctx = base_context(request, page="settings")
     ctx["settings"] = settings
     return templates.TemplateResponse(request, "settings.html", ctx)
 
 
 @router.get("/login")
 async def login_page(request: Request):
-    return templates.TemplateResponse(request, "login.html", base_context(request))
+    ctx = base_context(request)
+    wanted = request.query_params.get("next", "")
+    # Only the app's own pages, so a link cannot send someone elsewhere.
+    ctx["next_page"] = wanted if is_setup_page(wanted) else "/cameras"
+    return templates.TemplateResponse(request, "login.html", ctx)
 
 
 @router.post("/api/settings")
@@ -119,6 +119,9 @@ async def save_settings(request: Request):
         return JSONResponse({"detail": problem}, status_code=400)
 
     settings.save(data)
+    if data.get("settings_password"):
+        # Whoever sets the password stays signed in with it.
+        request.session["settings_auth"] = True
     return {"ok": True}
 
 

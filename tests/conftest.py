@@ -21,12 +21,14 @@ def data_dir(tmp_path, monkeypatch):
     Yields the Path. Any settings.save() / camera store write in the test lands
     under tmp_path.
     """
-    from app.config import settings
+    from app.config import _SAVEABLE, settings
     from app.services import cameras as camera_store
     from app.services import credentials as cred_store
     from app.services import layouts as layout_store
 
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
+    for key in _SAVEABLE:  # a save() changes the live object; put it back after
+        monkeypatch.setattr(settings, key, getattr(settings, key))
     # The stores cache a StateFile bound to a data_dir path; clear them so they
     # rebind to the tmp dir.
     monkeypatch.setattr(camera_store, "_store", None)

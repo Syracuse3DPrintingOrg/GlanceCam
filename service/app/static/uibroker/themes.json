@@ -1,0 +1,204 @@
+{
+  "version": "0.13.0",
+  "default": "ink",
+  "default_finish": "flat",
+  "finishes": [
+    {
+      "id": "flat",
+      "name": "Flat"
+    },
+    {
+      "id": "technical",
+      "name": "Technical"
+    },
+    {
+      "id": "tactical",
+      "name": "Tactical HUD"
+    },
+    {
+      "id": "glass",
+      "name": "Liquid Glass"
+    },
+    {
+      "id": "glass-clear",
+      "name": "Liquid Glass Clear"
+    },
+    {
+      "id": "glass-sharp",
+      "name": "Liquid Glass Sharp"
+    },
+    {
+      "id": "soft",
+      "name": "Soft"
+    },
+    {
+      "id": "bold",
+      "name": "Bold"
+    },
+    {
+      "id": "material",
+      "name": "Material"
+    }
+  ],
+  "cookies": {
+    "theme": "ui_theme",
+    "mode": "ui_mode",
+    "finish": "ui_finish"
+  },
+  "modes": [
+    "system",
+    "light",
+    "dark"
+  ],
+  "themes": [
+    {
+      "id": "ink",
+      "name": "Ink"
+    },
+    {
+      "id": "titanium",
+      "name": "Titanium"
+    },
+    {
+      "id": "carbon",
+      "name": "Carbon"
+    },
+    {
+      "id": "slate",
+      "name": "Slate"
+    },
+    {
+      "id": "primer",
+      "name": "Primer"
+    },
+    {
+      "id": "fjord",
+      "name": "Fjord"
+    },
+    {
+      "id": "spruce",
+      "name": "Spruce"
+    },
+    {
+      "id": "paper",
+      "name": "Paper"
+    },
+    {
+      "id": "brass",
+      "name": "Brass"
+    },
+    {
+      "id": "foundry",
+      "name": "Foundry",
+      "radius": [
+        "0px",
+        "0px",
+        "0px"
+      ]
+    },
+    {
+      "id": "ion",
+      "name": "Ion",
+      "radius": [
+        "0px",
+        "2px",
+        "2px"
+      ]
+    },
+    {
+      "id": "helios",
+      "name": "Helios",
+      "radius": [
+        "0px",
+        "1px",
+        "1px"
+      ]
+    },
+    {
+      "id": "phosphor",
+      "name": "Phosphor",
+      "radius": [
+        "0px",
+        "0px",
+        "0px"
+      ]
+    },
+    {
+      "id": "monolith",
+      "name": "Monolith",
+      "radius": [
+        "0px",
+        "0px",
+        "0px"
+      ]
+    },
+    {
+      "id": "nord",
+      "name": "Nord"
+    },
+    {
+      "id": "solarized",
+      "name": "Solarized"
+    },
+    {
+      "id": "tokyo-night",
+      "name": "Tokyo Night"
+    },
+    {
+      "id": "one",
+      "name": "One"
+    },
+    {
+      "id": "catppuccin",
+      "name": "Catppuccin"
+    },
+    {
+      "id": "rose-pine",
+      "name": "Ros\u00e9 Pine"
+    },
+    {
+      "id": "modern-minimal",
+      "name": "Modern Minimal"
+    },
+    {
+      "id": "graphite",
+      "name": "Graphite"
+    },
+    {
+      "id": "amber-minimal",
+      "name": "Amber Minimal"
+    },
+    {
+      "id": "astro-vista",
+      "name": "Astro Vista"
+    },
+    {
+      "id": "perpetuity",
+      "name": "Perpetuity"
+    },
+    {
+      "id": "bold-tech",
+      "name": "Bold Tech"
+    },
+    {
+      "id": "sunset-horizon",
+      "name": "Sunset Horizon"
+    },
+    {
+      "id": "starry-night",
+      "name": "Starry Night"
+    },
+    {
+      "id": "doom-64",
+      "name": "Doom 64"
+    },
+    {
+      "id": "jade",
+      "name": "Jade"
+    },
+    {
+      "id": "teal",
+      "name": "Teal"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{% extends "shell.html" %}
+{% block title %}Status - {{ app_name }}{% endblock %}
+{% block crumb %}System / Status{% endblock %}
+{% block main %}
+<div class="page-header"><div><h1>Status</h1></div></div>
+<section class="card">
+  <dl class="facts" id="facts">
+    <dt>Version</dt><dd>{{ app_version }}</dd>
+    <dt>Stream engine</dt><dd data-fact="engine">Checking</dd>
+    <dt>Hardware</dt><dd data-fact="hardware">Checking</dd>
+    <dt>Cameras</dt><dd data-fact="cameras">Checking</dd>
+    <dt>Live tiles in this browser</dt><dd data-fact="budget">Checking</dd>
+  </dl>
+</section>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/system.js?v={{ app_version }}"></script>{% endblock %}

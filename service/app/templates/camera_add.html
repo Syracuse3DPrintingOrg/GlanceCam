@@ -1,0 +1,110 @@
+{% extends "shell.html" %}
+{% set heading = 'Replace ' ~ replacing.name if replacing else 'Add Camera' %}
+{% set keep = '&replace=' ~ replacing.id if replacing else '' %}
+{% block title %}{{ heading }} - {{ app_name }}{% endblock %}
+{% block crumb %}Setup / Cameras / {{ 'Replace' if replacing else 'Add' }}{% endblock %}
+{% block main %}
+<div class="page-header">
+  <div>
+    <h1>{{ heading }}</h1>
+    {% if replacing %}<p class="hint">The new camera keeps this name, position and place in your layouts. The old camera's address and login are discarded.</p>
+    {% elif phone_address %}<p class="hint">Also available from a phone or computer on this network: <span class="mono">{{ phone_address }}/cameras/add</span></p>{% endif %}
+  </div>
+  <div class="actions"><a class="btn" href="/cameras">Cancel</a></div>
+</div>
+<nav class="tabs" aria-label="Setup method">
+  {% for id, label in [('network', 'Network Search'), ('address', 'Stream Address'), ('homeassistant', 'Home Assistant')] %}
+  <a href="/cameras/add?method={{ id }}{{ keep }}"{% if method == id %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+<div class="stack" id="add-page" data-method="{{ method }}" data-replace="{{ replacing.id if replacing else '' }}">
+  <script type="application/json" id="saved-cameras">{{ cameras | map(attribute='id') | list | tojson }}</script>
+
+  {% if method == 'network' %}
+  <form class="row-form" id="search-form">
+    <label>Network range <input name="cidr" class="mono" autocomplete="off" spellcheck="false" placeholder="192.168.1.0/24"></label>
+    <button class="btn btn-primary" type="submit">Search Network</button>
+  </form>
+  <p class="hint" id="search-status" role="status"></p>
+  <div class="alert alert-danger" id="search-error" role="alert" hidden></div>
+  <div class="table-wrap" id="results" hidden>
+    <table class="table">
+      <thead><tr><th>Address</th><th>Device</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div class="empty" id="no-results" hidden>No cameras found. Check that the camera is on this network, or enter its address below.</div>
+
+  <section class="card" id="setup">
+    <h2 id="setup-title">Camera Address</h2>
+    <form class="form" id="connect-form">
+      <label>Address
+        <input name="host" class="mono" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="192.168.1.50">
+        <span class="hint">Chosen from the search, or typed for a camera the search did not list.</span>
+      </label>
+      {% include "_login_fields.html" %}
+      <label class="check" data-typed-login><input type="checkbox" name="save_login"> Save this login for other cameras</label>
+      <div class="alert alert-danger" id="connect-error" role="alert" hidden></div>
+      <div class="form-actions"><button class="btn" type="submit">Connect</button></div>
+    </form>
+  </section>
+  <section class="card" id="channels" hidden>
+    <h2 id="channels-title">Streams</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Picture</th><th>Name</th><th>Stream</th><th>Use as</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="alert alert-danger" id="save-error" role="alert" hidden></div>
+    <div class="form-actions"><button class="btn btn-primary" type="button" id="save-channels">Save</button></div>
+  </section>
+
+  {% elif method == 'address' %}
+  <form class="form" id="address-form">
+    <label>Name <input name="name" maxlength="120" required value="{{ replacing.name if replacing else '' }}"></label>
+    <label>Main stream
+      <input name="main_url" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="rtsp://192.168.1.50:554/stream1">
+    </label>
+    <label>Sub stream
+      <input name="sub_url" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="rtsp://192.168.1.50:554/stream2">
+      <span class="hint">Optional. A smaller stream for Live View; the main stream plays full screen.</span>
+    </label>
+    <label>Snapshot
+      <input name="snapshot_url" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="http://192.168.1.50/snapshot.jpg">
+      <span class="hint">Optional. On its own, the camera shows as a refreshed picture.</span>
+    </label>
+    {% include "_login_fields.html" %}
+    <div class="alert alert-danger" id="address-error" role="alert" hidden></div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ 'Replace Camera' if replacing else 'Add Camera' }}</button>
+      <button class="btn" type="button" id="test-address">Test Stream</button>
+    </div>
+    <p class="hint" id="test-result" role="status"></p>
+  </form>
+
+  {% else %}
+  <form class="form" id="ha-form">
+    <label>Home Assistant address <input name="base_url" class="mono" value="{{ ha_base_url }}" placeholder="http://homeassistant.local:8123" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label>Access token
+      <input type="password" name="token" autocomplete="new-password"{% if ha_token_set %} placeholder="Unchanged"{% endif %}>
+      <span class="hint">A long-lived access token from your Home Assistant profile. These cameras show refreshed pictures.</span>
+    </label>
+    <div class="alert alert-danger" id="ha-error" role="alert" hidden></div>
+    <div class="form-actions"><button class="btn" type="submit">List Cameras</button></div>
+  </form>
+  <section class="card" id="channels" hidden>
+    <h2 id="channels-title">Cameras</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Picture</th><th>Name</th><th>Entity</th><th>Use as</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="alert alert-danger" id="save-error" role="alert" hidden></div>
+    <div class="form-actions"><button class="btn btn-primary" type="button" id="save-channels">Save</button></div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="/static/js/camera-add.js?v={{ app_version }}"></script>{% endblock %}

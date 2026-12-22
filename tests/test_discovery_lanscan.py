@@ -76,11 +76,10 @@ def test_proposal_shape_and_notes():
     assert p["ip"] == "192.168.1.9"
 
 
-def test_proposal_rtsp_only_note():
+def test_proposal_rtsp_only():
     p = lanscan._proposal("192.168.1.9", [554], "", rtsp=True, auth=False,
                           brand="", resolution=None)
     assert p["snapshot_url"] is None
-    assert "RTSP" in p["notes"]
     assert p["rtsp"] is True
 
 
@@ -118,23 +117,3 @@ def test_scan_collects_and_sorts(monkeypatch):
     assert ips == ["192.168.1.3", "192.168.1.5"]  # numeric sort, not lexical
     assert out["scanned"] == 6  # /29 usable hosts
     assert seen and seen[-1][0] == seen[-1][1]  # final progress reaches total
-
-
-def test_probe_with_auth_no_http_port(monkeypatch):
-    monkeypatch.setattr(lanscan, "_port_open", lambda ip, p, t: False)
-    out = lanscan.probe_with_auth("192.168.1.9", "admin", "pw")
-    assert out["ok"] is False
-    assert "web port" in out["error"]
-
-
-def test_probe_with_auth_finds_snapshot(monkeypatch):
-    monkeypatch.setattr(lanscan, "_port_open",
-                        lambda ip, p, t: p == 80)
-
-    def fetch(url):
-        return FakeResp(200, _JPEG, "image/jpeg")
-
-    out = lanscan.probe_with_auth("192.168.1.9", "admin", "pw", fetch=fetch)
-    assert out["ok"] is True
-    assert out["snapshot_url"].startswith("http://192.168.1.9")
-    assert out["resolution"] == [1, 1]

@@ -5,7 +5,7 @@ on, then, for hosts speaking HTTP(S), try a short list of well-known snapshot
 paths and keep the first that returns an actual image. A host that only speaks
 RTSP is still reported (with a note) so the user knows a camera is there even
 though we cannot build a browser snapshot for it. A host that answers 401/403 is
-reported as needing a login, so the user can re-probe it with credentials.
+reported as needing a login, so the user can set it up with a username and password.
 
 Ported from PantryRaider's ``camera_scan.py``. Kept pure where it counts: the
 per-host probe takes an injectable ``fetch`` so tests exercise the tagging and
@@ -16,18 +16,27 @@ that the settings UI can one-click add.
 from __future__ import annotations
 
 import ipaddress
+import re
+import selectors
 import socket
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 
 import httpx
 
-from . import streampaths
+from . import onvif, streampaths
 
 # Ports a network camera commonly answers on. 554/8554 are RTSP (not viewable in
-# a browser); the rest are HTTP(S) front-ends that may expose a JPEG snapshot.
-CAMERA_PORTS = (554, 8554, 80, 88, 443, 8000, 8080, 8443, 37777)
+# a browser); 80 to 8443 are HTTP(S) front-ends that may expose a JPEG snapshot;
+# 2020 and 8899 are ONVIF services; the last two are makers' own protocols.
+CAMERA_PORTS = (554, 8554, 80, 88, 443, 2020, 8000, 8080, 8443, 8899, 34567, 37777)
 _HTTP_PORTS = (80, 88, 8000, 8080)
+# Where an ONVIF device service may listen, most common first.
+ONVIF_PORTS = (80, 8000, 2020, 8080, 8899, 88)
+# Dahua's and Xiongmai's own protocols. Nothing else uses them, so one of these
+# is enough to call a host a camera or recorder.
+_MAKER_PORTS = (34567, 37777)
 _HTTPS_PORTS = (443, 8443)
 _RTSP_PORTS = (554, 8554)
 
@@ -47,6 +56,9 @@ SNAPSHOT_PATHS_BRANDS = (
     ("/onvif-http/snapshot",                   "ONVIF"),
     ("/tmpfs/auto.jpg",                        "Dahua/Amcrest"),
 )
+
+# A camera's little web server is slower to answer than its port is to open.
+HTTP_TIMEOUT = 1.5
 
 # Refuse anything larger than a /22 (1024 hosts): a bigger sweep is slow and is
 # almost never what a home user wants.
@@ -89,13 +101,36 @@ def _looks_like_image(resp: httpx.Response) -> bool:
     return looks_like_image_bytes(resp.content[:3])
 
 
-def _port_open(ip: str, port: int, timeout: float) -> bool:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
-            return sock.connect_ex((ip, port)) == 0
-    except OSError:
-        return False
+def _open_ports(ip: str, timeout: float) -> list:
+    """The camera ports open on ``ip``, all asked at once.
+
+    Most addresses in a range are empty, and each of those costs one timeout
+    this way instead of one per port.
+    """
+    found = []
+    waiting: dict[socket.socket, int] = {}
+    with selectors.DefaultSelector() as sel:
+        try:
+            for port in CAMERA_PORTS:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                waiting[sock] = port
+                sock.setblocking(False)
+                sock.connect_ex((ip, port))
+                sel.register(sock, selectors.EVENT_WRITE)
+            deadline = time.monotonic() + timeout
+            left = len(waiting)
+            while left and (wait := deadline - time.monotonic()) > 0:
+                for key, _events in sel.select(wait):
+                    sel.unregister(key.fileobj)
+                    left -= 1
+                    if key.fileobj.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
+                        found.append(waiting[key.fileobj])
+        except OSError:
+            pass
+        finally:
+            for sock in waiting:
+                sock.close()
+    return [p for p in CAMERA_PORTS if p in found]
 
 
 def _probe_http(ip: str, port: int, scheme: str, timeout: float,
@@ -110,7 +145,7 @@ def _probe_http(ip: str, port: int, scheme: str, timeout: float,
     is re-probed explicitly by the user later, never trusted blindly here.
     """
     def _default_fetch(url: str):
-        return httpx.get(url, timeout=timeout, follow_redirects=False)
+        return onvif.probe_client().get(url, timeout=timeout)
     fetch = fetch or _default_fetch
     default_port = 80 if scheme == "http" else 443
     base = f"{scheme}://{ip}" if port == default_port else f"{scheme}://{ip}:{port}"
@@ -122,9 +157,12 @@ def _probe_http(ip: str, port: int, scheme: str, timeout: float,
         except Exception:  # noqa: BLE001 - one dead path never stops the probe
             continue
         code = getattr(resp, "status_code", 0)
+        content = getattr(resp, "content", b"") or b""
         if code == 200 and _looks_like_image(resp):
-            res = _image_size(getattr(resp, "content", b"") or b"")
-            return url, False, brand, res
+            return url, False, brand, _image_size(content)
+        if code == 200 and b'"rspCode"' in content[:2000]:
+            # Reolink's API refusing a call with no login: a certain match.
+            return "", True, "Reolink", None
         if code in (401, 403):
             auth = True
     return "", auth, "", None
@@ -132,7 +170,7 @@ def _probe_http(ip: str, port: int, scheme: str, timeout: float,
 
 def _proposal(ip: str, open_ports: list, snapshot_url: str, rtsp: bool,
               auth: bool, brand: str, resolution: Optional[list],
-              brand_hint: str = "") -> dict:
+              brand_hint: str = "", xaddr: str = "") -> dict:
     """Build a proposed Camera dict from a probe result.
 
     Scanned hosts are proposed as ``manual`` cameras: the scan cannot know the
@@ -146,13 +184,7 @@ def _proposal(ip: str, open_ports: list, snapshot_url: str, rtsp: bool,
     if brand:
         notes.append(f"Looks like {brand}.")
     elif brand_hint:
-        notes.append(f"Ports look like {brand_hint.title()}. Use Find stream to "
-                     "confirm.")
-    if auth and not snapshot_url:
-        notes.append("Needs a login: re-probe with the camera's username and "
-                     "password.")
-    if rtsp and not snapshot_url:
-        notes.append("Answers RTSP. Use Find stream to pick up its address.")
+        notes.append(f"Ports look like {brand_hint.title()}.")
     return {
         "source": "manual",
         "name": f"Camera at {ip}",
@@ -171,10 +203,11 @@ def _proposal(ip: str, open_ports: list, snapshot_url: str, rtsp: bool,
         "brand_hint": brand_hint,
         "rtsp": rtsp,
         "auth_required": auth,
+        "xaddr": xaddr,
     }
 
 
-def probe_camera(ip: str, timeout: float = 0.4,
+def probe_camera(ip: str, timeout: float = 0.6,
                  fetch: Optional[Callable] = None) -> Optional[dict]:
     """Probe one host. Returns a proposal dict when it looks like a camera, else
     None (no camera port open, or an open port that fingerprints as nothing).
@@ -183,7 +216,7 @@ def probe_camera(ip: str, timeout: float = 0.4,
     path needed auth. Hosts that merely have a camera port open but return
     nothing image-like are dropped so the results stay meaningful.
     """
-    open_ports = [p for p in CAMERA_PORTS if _port_open(ip, p, timeout)]
+    open_ports = _open_ports(ip, timeout)
     if not open_ports:
         return None
     snapshot_url = ""
@@ -194,57 +227,24 @@ def probe_camera(ip: str, timeout: float = 0.4,
         scheme = "http" if p in _HTTP_PORTS else ("https" if p in _HTTPS_PORTS else "")
         if not scheme:
             continue
-        url, a, b, res = _probe_http(ip, p, scheme, timeout, fetch=fetch)
+        url, a, b, res = _probe_http(ip, p, scheme, HTTP_TIMEOUT, fetch=fetch)
         auth = auth or a
+        brand = brand or b
         if url:
-            snapshot_url, brand, resolution = url, b, res
+            snapshot_url, resolution = url, res
+        if url or b:
             break
     rtsp = any(p in _RTSP_PORTS for p in open_ports)
-    if not (snapshot_url or rtsp or auth):
+    xaddr = "" if fetch else onvif.find_service(
+        ip, [p for p in ONVIF_PORTS if p in open_ports])
+    if not (snapshot_url or rtsp or auth or xaddr
+            or any(p in _MAKER_PORTS for p in open_ports)):
         return None
     # A guess from the open-port signature, only when no snapshot path named a
     # brand, so the UI can show "Reolink?" instead of "Unknown".
     brand_hint = "" if brand else (streampaths.likely_brand(open_ports) or "")
     return _proposal(ip, open_ports, snapshot_url, rtsp, auth, brand, resolution,
-                     brand_hint)
-
-
-def probe_with_auth(host: str, username: str = "", password: str = "",
-                    timeout: float = 1.5,
-                    fetch: Optional[Callable] = None) -> dict:
-    """Re-probe one host's snapshot paths using HTTP credentials.
-
-    Used when a scan reports a password-protected camera: with the login we can
-    find a working snapshot path and read the brand and resolution. Tries Digest
-    then Basic auth (cameras use both). Returns
-    ``{ok, snapshot_url, brand, resolution, error}``. Credentials are NOT baked
-    into the returned URL: the camera store keeps them server-side and the app
-    fetches the snapshot with the header the camera expects.
-    """
-    open_ports = [p for p in CAMERA_PORTS if _port_open(host, p, min(timeout, 0.6))]
-    http_ports = [p for p in open_ports if p in _HTTP_PORTS or p in _HTTPS_PORTS]
-    if not http_ports:
-        return {"ok": False, "error": "No web port is open on that host."}
-
-    def _auth_fetch(auth_obj):
-        def _f(url: str):
-            return httpx.get(url, timeout=timeout, follow_redirects=False,
-                             auth=auth_obj)
-        return _f
-
-    for p in http_ports:
-        scheme = "http" if p in _HTTP_PORTS else "https"
-        for auth_obj in (httpx.DigestAuth(username, password) if username else None,
-                         (username, password) if username else None):
-            f = fetch or _auth_fetch(auth_obj)
-            url, _a, brand, res = _probe_http(host, p, scheme, timeout, fetch=f)
-            if url:
-                return {"ok": True, "snapshot_url": url, "brand": brand,
-                        "resolution": res, "error": ""}
-            if fetch is not None:
-                break  # a test injects a single fetch; do not loop auth schemes
-    return {"ok": False,
-            "error": "No snapshot path worked with those credentials."}
+                     brand_hint, xaddr)
 
 
 def _outbound_ip() -> Optional[str]:
@@ -314,24 +314,112 @@ def best_lan_cidr() -> Optional[str]:
         return None
 
 
-def scan(cidr: str, timeout: float = 0.4, concurrency: int = 128,
+_VIRTUAL_IFACES = ("lo", "docker", "br-", "veth", "virbr", "tailscale", "wg",
+                   "tun", "tap", "cni", "flannel", "podman")
+
+
+def local_interfaces() -> list:
+    """``[(address, network), ...]`` for this host's real IPv4 interfaces.
+
+    Linux only; an empty list elsewhere, where ``best_lan_cidr`` is used. A
+    network wider than a /22 is narrowed to the /24 around the host.
+    """
+    try:
+        import fcntl
+        import struct
+    except ImportError:
+        return []
+    out = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        def ask(name: str, request: int) -> str:
+            packed = struct.pack("256s", name[:15].encode())
+            return socket.inet_ntoa(fcntl.ioctl(sock.fileno(), request, packed)[20:24])
+        for _index, name in socket.if_nameindex():
+            if name.startswith(_VIRTUAL_IFACES):
+                continue
+            try:
+                ip, mask = ask(name, 0x8915), ask(name, 0x891B)  # SIOCGIFADDR, NETMASK
+                net = ipaddress.ip_network(f"{ip}/{mask}", strict=False)
+            except (OSError, ValueError):
+                continue
+            if net.num_addresses > MAX_HOSTS:
+                net = ipaddress.ip_network(f"{ip}/24", strict=False)
+            if net.num_addresses >= 4 and _searchable(net):
+                out.append((ip, str(net)))
+    return out
+
+
+def default_ranges(client_ip: str = "") -> list:
+    """The networks a search covers when none are given.
+
+    Every network this host is on. In a container that is only Docker's own, so
+    the network of the browser asking is offered instead when it is a home one.
+    """
+    nets = [net for _ip, net in local_interfaces() if not looks_dockerish(net)]
+    if not nets:
+        best = best_lan_cidr()
+        nets = [best] if best else []
+        if (not nets or looks_dockerish(nets[0])) and client_ip:
+            try:
+                near = ipaddress.ip_network(f"{client_ip}/24", strict=False)
+            except ValueError:
+                near = None
+            if near and near.version == 4 and _searchable(near) \
+                    and not looks_dockerish(str(near)):
+                nets = [str(near)]
+    return list(dict.fromkeys(nets))
+
+
+def _searchable(net) -> bool:
+    """Private and carrier-grade ranges only: cameras live there, and a search
+    never reaches out to the internet or into this host."""
+    shared = ipaddress.ip_network("100.64.0.0/10")
+    return bool((net.is_private or net.subnet_of(shared))
+                and not (net.is_loopback or net.is_link_local or net.is_multicast
+                         or net.is_unspecified or net.is_reserved))
+
+
+def parse_ranges(text: str) -> list:
+    """The networks named in ``text`` (commas or spaces between them).
+
+    Raises ValueError with a message for the reader.
+    """
+    nets = []
+    for part in re.split(r"[\s,;]+", (text or "").strip()):
+        if not part:
+            continue
+        try:
+            net = ipaddress.IPv4Network(part, strict=False)
+        except ValueError:
+            raise ValueError(f"{part[:40]} is not a valid network range. "
+                             "Enter one like 192.168.1.0/24.") from None
+        if not _searchable(net):
+            raise ValueError(f"{part[:40]} is not a private network range.")
+        nets.append(net)
+    nets = list(ipaddress.collapse_addresses(nets))
+    if sum(n.num_addresses for n in nets) > MAX_HOSTS:
+        raise ValueError("That is too large to search at once. "
+                         "Enter up to 1024 addresses, such as a /22.")
+    return nets
+
+
+def scan(cidr: str, timeout: float = 0.6, concurrency: int = 64,
          fetch: Optional[Callable] = None,
          report: Optional[Callable[[int, int], None]] = None) -> dict:
-    """Scan a CIDR for IP cameras.
+    """Scan one or more network ranges for IP cameras.
 
     Returns ``{"cameras": [proposal, ...], "scanned": int}`` or
     ``{"error": ...}``. ``report(done, total)`` is called as hosts complete so a
     polling UI can show progress.
     """
     try:
-        net = ipaddress.ip_network(cidr, strict=False)
+        nets = parse_ranges(cidr)
     except ValueError as exc:
-        return {"error": f"That is not a valid network range: {exc}"}
-    if net.num_addresses > MAX_HOSTS:
-        return {"error": "That range is too large (max 1024 hosts). Use a /22 "
-                         "or smaller."}
-    skip = _local_ips()
-    hosts = [str(h) for h in net.hosts() if str(h) not in skip]
+        return {"error": str(exc)}
+    if not nets:
+        return {"error": "Enter a network range like 192.168.1.0/24."}
+    skip = _local_ips() | {ip for ip, _net in local_interfaces()}
+    hosts = [str(h) for net in nets for h in net.hosts() if str(h) not in skip]
     total = len(hosts)
     if report:
         report(0, total)
